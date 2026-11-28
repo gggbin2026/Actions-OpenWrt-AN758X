@@ -40,6 +40,8 @@ groups = [
         'luci-app-package-manager', 'luci-app-firewall',
         'luci-app-poweroffdevice', 'luci-app-owq-wol', 'luci-app-accesscontrol']),
     ('内网测速', ['luci-app-homebox']),
+    # 集客 AC 只在 040G-MD 编入；脚本实读 .config，5585F-CT 不会显示这一行
+    ('集客 AC 控制器（仅 040G-MD）', ['luci-app-gecoosac']),
     ('USB 打印', ['luci-app-usb-printer', 'luci-app-p910nd']),
     ('主题 / 包管理', [
         'luci-app-package-manager', 'luci-theme-argon', 'luci-theme-bootstrap',
@@ -63,7 +65,7 @@ if other:
 i18n = sorted(p for p in sel if p.startswith('luci-i18n-') and p.endswith('-zh-cn'))
 bodies = [
     'airoha-pond', 'airoha-ponctl', 'airoha-pon-debug', 'omcproxy', 'igmpproxy',
-    'homebox', 'p910nd', 'xray-core', 'sing-box', 'chinadns-ng', 'dns2socks', 'rtp2httpd',
+    'gecoosac', 'homebox', 'p910nd', 'xray-core', 'sing-box', 'chinadns-ng', 'dns2socks', 'rtp2httpd',
     'ddns-scripts', 'ddns-scripts-services', 'fastnet', 'linkease-app-entry',
     'ttyd', 'watchdog', 'bash', 'snmpd-nossl', 'kmod-usb-printer', 'curl',
 ]

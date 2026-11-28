@@ -752,6 +752,50 @@ jobs:
           echo "✅ 插件去重校验通过：组播=omcproxy+igmpproxy / 测速=FastNet+Homebox / DDNS=花生壳 / 代理=PassWall"
 
           # ---------------------------------------------------------------
+          # ★ 集客 AC 控制器（gecoosac）校验 —— 仅 Nokia XG-040G-MD
+          #   用户 2026-11-28 只要 040G-MD 装：diy-part1.sh 按 PROFILE
+          #   条件 clone，config 里也只有这一份写了三个 =y。
+          #   这里只在本机型做硬校验（缺了就是白跑 1.5 小时）；
+          #   另一机型不 clone，若误写了 =y 只发 warning，不阻断。
+          # ---------------------------------------------------------------
+          if [ "$PROFILE" = "nokia_xg-040g-md-ubi" ]; then
+            GEC_MISS=""
+            for p in gecoosac luci-app-gecoosac luci-i18n-gecoosac-zh-cn; do
+              LAST=$(grep -E "^CONFIG_PACKAGE_${p}=(y|m)|^# CONFIG_PACKAGE_${p} is not set" .config 2>/dev/null | tail -1)
+              case "$LAST" in
+                *"=y") : ;;
+                *) GEC_MISS="$GEC_MISS $p" ;;
+              esac
+            done
+            [ -f files/etc/uci-defaults/99-zz-gecoosac ] || GEC_MISS="$GEC_MISS 99-zz-gecoosac"
+            # ★ 中文版闭环（用户 2026-11-28 追加要求）：中文包编入还不够，
+            #   必须同时锁运行期语言、修菜单裸字符串、核对 po 与总开关。
+            grep -q '^CONFIG_LUCI_LANG_zh_Hans=y' .config 2>/dev/null || GEC_MISS="$GEC_MISS LUCI_LANG_zh_Hans"
+            [ -f files/etc/uci-defaults/99-zz-luci-lang ] || GEC_MISS="$GEC_MISS 99-zz-luci-lang"
+            GEC_CTRL="package/custom/luci-app-gecoosac/luasrc/controller/gecoosac.lua"
+            [ -f "$GEC_CTRL" ] || GEC_MISS="$GEC_MISS controller"
+            if [ -f "$GEC_CTRL" ] && ! grep -qF 'firstchild(), _("Control"), 44' "$GEC_CTRL"; then
+              GEC_MISS="$GEC_MISS 菜单未汉化(Control)"
+            fi
+            GEC_PO="package/custom/luci-app-gecoosac/po/zh_Hans/gecoosac.po"
+            if [ ! -f "$GEC_PO" ] || ! grep -qF 'msgid "Control"' "$GEC_PO"; then
+              GEC_MISS="$GEC_MISS po-zh_Hans缺Control"
+            fi
+            if [ -n "$GEC_MISS" ]; then
+              echo "::error::040G-MD 集客 AC 中文版不齐:$GEC_MISS"
+              echo "  三包 =y 在 configs/nokia_xg-040g-md-ubi.config；源码由 diy-part1.sh 的 ADD_GECOOSAC 段按 PROFILE clone；"
+              echo "  首启自启 99-zz-gecoosac（覆盖出厂 enabled=0）+ 语言锁 99-zz-luci-lang（luci.main.lang=zh_cn）；"
+              echo "  菜单 _(\"Control\") 与 po/zh_Hans 由 diy 阶段修复/校验；总开关 CONFIG_LUCI_LANG_zh_Hans=y"
+              exit 1
+            fi
+            echo "✅ 集客 AC 中文版（仅 040G-MD）：三包 =y / LUCI_LANG_zh_Hans / 菜单管控 / po 齐备 / lang=zh_cn / :60650 密码 admin"
+          else
+            if grep -q '^CONFIG_PACKAGE_gecoosac=y' .config 2>/dev/null; then
+              echo "::warning::$PROFILE 里出现 gecoosac=y，但 diy-part1.sh 只给 040G-MD clone 源码，这个 =y 会被 defconfig 剔除"
+            fi
+          fi
+
+          # ---------------------------------------------------------------
           # ★ IGMP Snooping 硬校验（2026-11-23 新增）
           #   用户「igmp snooping 也要」：netifd 自 commit 52541140 起
           #   默认关闭 igmp_snoop，必须显式写 UCI。

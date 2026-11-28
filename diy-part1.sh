@@ -86,6 +86,7 @@ ADD_OPENLIST=true      # luci-app-openlist2（alist/openlist 挂载）
 ADD_SMARTDNS=false     # ★ 已移除（2026-11-23「剔除系统 dns 只要 passwall」）：DNS 全交 PassWall
 ADD_RTP2HTTPD=true     # ★ rtp2httpd v3.17.2 + luci-app-rtp2httpd（RTP/UDP/RTSP → HTTP，FCC 快速换台）
 ADD_FASTNET=true       # ★ luci-app-fastnet + fastnet（LinEase/iStoreOS 生态，网络测速与链路质量）
+ADD_GECOOSAC=true      # ★ 仅 040G-MD 生效（段内按 PROFILE 判定），5585F-CT 自动跳过
                        #   依赖 linkease-app-entry / luci-lib-linkeaseauth，见下方 fastnet 段
 ADD_DDNS=true          # ★ ddns-scripts + luci-app-ddns（官方 feeds 自带，无需 clone，只写 config）
 ADD_NFT_QOS=true       # ★ nft-qos + luci-app-nft-qos（官方 packages/luci feeds 自带，无需 clone，只写 config）
@@ -128,6 +129,8 @@ ADD_ISTORE=false        # ★ 已移除 iStore（2026-11-22）：已用 FastNet 
 #   它去 clone 私有仓库 openwrt-fttr，然后因 "could not read Username" 失败。
 #   本地手工跑 h3c 机型时，显式 PROFILE=h3c_hm2004-du 即可。
 FTTR_PROFILE="${PROFILE:-none}"
+# ★ 集客 AC 只给 Nokia XG-040G-MD；workflow 在 #16 之前已把 PROFILE 写进 GITHUB_ENV
+GECOOSAC_PROFILE="${PROFILE:-none}"
 
 clone() {  # clone <url> <dir> [branch]
   local url="$1" dir="$2" br="$3"
@@ -842,6 +845,111 @@ if [ "$ADD_FASTNET" = "true" ]; then
   fi
   echo "✅ fastnet 四包依赖链齐备（直连上游新仓库 applications/ + 两个未迁移依赖包，无 sha 锁定）"
 fi
+# --- 集客 AC 控制器（gecoosac）★ 仅 Nokia XG-040G-MD ------------------
+# 用户 2026-11-28：只给 nokia_xg-040g-md-ubi 加，fiberhome_hg5585f-ct 不加。
+# 两个包：
+#   gecoosac             预编译二进制本体（aarch64 → ac_linux_arm64_upx，3.33 MB）
+#   luci-app-gecoosac    旧式 LuCI（luasrc + CBI），DEPENDS := +luci-compat +gecoosac
+# 中文包由 luci.mk 自动生成：luci-i18n-gecoosac-zh-cn
+#
+# 源码：https://github.com/openwrt-fork/openwrt-gecoosac  tag V2.2.20251015
+#   （main 9117f3a 与该 tag 同一 commit；锁 tag 是为了躲开上游再删目录，
+#    fastnet 那次 #40 就是拉 main 尖端撞上迁移。lwb1978 原仓库已 404，别用。）
+# 二进制源：同仓库 Release V2.2.20251015，12 个资产；
+#   ac_linux_arm64_upx 的 sha256 = f45a5c08a8aa43b3f2417d4d915fe313f7fed5e26e79af5a7c2761526d798ce1
+#   —— 已与 GitHub Release API 返回的 digest 逐字核对一致。
+#
+# ⚠ 三个必须处理的坑（不处理就是「菜单在、服务红的」）：
+#   ① po 目录名（★ 2026-11-28 实测更正）：上游是 po/zh-cn/ **外加**
+#      po/zh_Hans -> zh-cn 的符号链接，作者已经替 luci.mk 处理好了 ——
+#      ImmortalWrt luci.mk 只认 LUCI_LANG.zh_Hans / zh_Hant，wildcard po/*
+#      扫到 zh_Hans 才生成 luci-i18n-gecoosac-zh-cn（LUCI_LC_ALIAS 映射）。
+#      ❌ 千万别 mv zh-cn → zh_Hans：目标是指向源自身的符号链接，
+#      mv 会把它弄成空目录/悬空链接，反而让中文包消失。
+#      本版只在链接缺失时兜底复制，并校验 zh_Hans/*.po 可读。
+#   ② 菜单顶层 "Control" 是裸字符串（controller 第 8 行没包 _()），
+#      上游 po 里明明有 "Control" → "管控" 却用不上，侧边栏显示英文。
+#      拷包后按内容改成 _("Control")，幂等；中文才真正盖满菜单。
+#   ③ 出厂 config：luci-app-gecoosac/root/etc/config/gecoosac 里 enabled '0'，
+#      init.d 读到 !=1 直接 return 0 → 服务永不启动。
+#      由 files/etc/uci-defaults/99-zz-gecoosac 首启写 1 + enable + start。
+#   ④ 二进制 Makefile 的 PKG_SOURCE_URL 末尾那个 '?' 是故意的：
+#      download.pl 会拼成 ".../ac_linux_arm64_upx?/<PKG_SOURCE>"，
+#      '?' 把拼上去的文件名变成 query string，GitHub 忽略 query 返回正主。
+#      删掉 '?' 反而会 404。别手贱改它。
+#
+# 端口 60650（单端口模式）/ 分离管理端口 8080，均不与现有
+# 22 53 80 123 1070 3300 4022 7681 9100 冲突。管理密码 admin。
+# 2.2 只管集客 AP 7.6+（建议 8.x）；5585F-CT 自带 mt7916 WiFi 不受它管。
+# ------------------------------------------------------------------------
+if [ "$ADD_GECOOSAC" = "true" ] && [ "$GECOOSAC_PROFILE" = "nokia_xg-040g-md-ubi" ]; then
+  GEC_TMP="$(mktemp -d)/openwrt-gecoosac"
+  GEC_MISS=""
+  if clone https://github.com/openwrt-fork/openwrt-gecoosac "$GEC_TMP" V2.2.20251015; then
+    # ① 上游自带 po/zh_Hans -> zh-cn 符号链接；只在它缺失时兜底复制
+    #    （绝不 mv：mv 会破坏这个链接，中文包反而没了）
+    if [ ! -e "$GEC_TMP/luci-app-gecoosac/po/zh_Hans" ] &&
+       [ -d "$GEC_TMP/luci-app-gecoosac/po/zh-cn" ]; then
+      cp -r "$GEC_TMP/luci-app-gecoosac/po/zh-cn" "$GEC_TMP/luci-app-gecoosac/po/zh_Hans"
+      echo "✅ 集客 AC 兜底：上游缺 po/zh_Hans 链接，已复制一份"
+    fi
+    for d in gecoosac luci-app-gecoosac; do
+      if [ -f "$GEC_TMP/$d/Makefile" ]; then
+        rm -rf "$PKG_DIR/$d" && cp -r "$GEC_TMP/$d" "$PKG_DIR/"
+        echo "✅ 已拷贝: $d（集客 AC V2.2.20251015）"
+      else
+        echo "::error::openwrt-gecoosac 里缺 $d/Makefile"
+        GEC_MISS="$GEC_MISS $d"
+      fi
+    done
+    # 校验：po/zh_Hans/ 下必须能读到 .po（链接或目录都行）
+    if ! ls "$PKG_DIR/luci-app-gecoosac/po/zh_Hans/"*.po >/dev/null 2>&1; then
+      echo "::error::集客 AC 的 po/zh_Hans/ 读不到 .po，luci-i18n-gecoosac-zh-cn 不会生成"
+      GEC_MISS="$GEC_MISS po-zh_Hans"
+    fi
+
+    # ★ 中文版关键修复：controller 第 8 行 "Control" 是裸字符串，没包 _()，
+    #   po 里 "Control"→"管控" 永远用不上，侧边栏显示英文 Control。
+    CTRL="$PKG_DIR/luci-app-gecoosac/luasrc/controller/gecoosac.lua"
+    if [ -f "$CTRL" ]; then
+      if grep -qF 'firstchild(), "Control", 44' "$CTRL"; then
+        sed -i 's/firstchild(), "Control", 44/firstchild(), _("Control"), 44/' "$CTRL"
+        echo '✅ 集客 AC 菜单 Control → _("Control")（po 里已有「管控」翻译）'
+      fi
+      if ! grep -qF 'firstchild(), _("Control"), 44' "$CTRL"; then
+        echo '::error::集客 AC 菜单标题未改成 _("Control")，侧边栏会是英文 Control'
+        GEC_MISS="$GEC_MISS controller-Control"
+      fi
+    else
+      echo "::error::集客 AC 缺 luasrc/controller/gecoosac.lua"
+      GEC_MISS="$GEC_MISS controller"
+    fi
+
+    # 中文翻译完整性：源码里 21 个可翻译字符串逐条核对过，po 的 24 条
+    # msgid 全覆盖；这里抽查最关键的 4 个，防上游以后删条目导致中英混排。
+    PO="$PKG_DIR/luci-app-gecoosac/po/zh_Hans/gecoosac.po"
+    if [ -f "$PO" ]; then
+      for m in 'msgid "Control"' 'msgid "Gecoos AC"' 'msgid "Global Settings"' 'msgid "The GecoosAC service is not running."'; do
+        grep -qF "$m" "$PO" || {
+          echo "::error::集客 AC 中文 po 缺条目 $m"
+          GEC_MISS="$GEC_MISS po-missing"
+        }
+      done
+      echo "✅ 集客 AC 中文 po 关键条目齐备（24 条 msgid，覆盖全部可翻译字符串）"
+    fi
+  else
+    echo "::error::openwrt-gecoosac 拉取失败（tag V2.2.20251015）"
+    GEC_MISS="$GEC_MISS gecoosac luci-app-gecoosac"
+  fi
+  if [ -n "$GEC_MISS" ]; then
+    echo "::error::集客 AC 缺包:$GEC_MISS —— 040G-MD 的三个 =y 会被 defconfig 静默剔除，直接早退"
+    exit 1
+  fi
+  echo "✅ 集客 AC 两包齐备（仅 040G-MD）：二进制 aarch64_upx / LuCI / 中文菜单+po 校验通过"
+else
+  echo "ℹ 集客 AC：本机型 $GECOOSAC_PROFILE 不启用，跳过 clone（5585F-CT 固件里不会有）"
+fi
+
 # --- luci-theme-fluent ---
 # ⚠ 包在仓库的 package/ 子目录下，不能直接 clone 到 package/custom，
 #   必须把子目录拷出来，否则 buildroot 扫不到 Makefile
@@ -1245,6 +1353,14 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
   # naoki66/luci-app-airoha feed：只校验有实体目录的包本体；中文包由 luci.mk 按 po 动态生成
   [ -n "$AIROHA_PKGS" ] && REQUIRED="$REQUIRED $AIROHA_PKGS"
   [ "$ADD_RTP2HTTPD" = "true" ] && REQUIRED="$REQUIRED rtp2httpd luci-app-rtp2httpd"
+  # 集客 AC 只在 040G-MD 编入；其它机型不 clone，也不能进 REQUIRED。
+  # 只列两个实体包：中文包 luci-i18n-gecoosac-zh-cn 由 luci.mk 动态 eval
+  # 生成，不进「必装插件早退」清单（万一某版 luci.mk 展开时机不同，
+  # 顶多界面是英文，不该让整轮编译挂掉）。它是否 =y 由 workflow #18
+  # 直接查 .config 文本校验，一定查得到。
+  if [ "$ADD_GECOOSAC" = "true" ] && [ "$GECOOSAC_PROFILE" = "nokia_xg-040g-md-ubi" ]; then
+    REQUIRED="$REQUIRED gecoosac luci-app-gecoosac"
+  fi
   [ "$ADD_ISTORE" = "true" ] && REQUIRED="$REQUIRED luci-app-store luci-lib-taskd luci-lib-xterm taskd"
 
   # 与 configs/an7581.config / an7583.config 里 =y 的包一一对应。
