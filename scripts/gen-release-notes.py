@@ -36,7 +36,7 @@ groups = [
         'luci-app-easytier', 'luci-app-fastnet']),
     ('系统 / 工具 / 管控', [
         'luci-app-ttyd', 'luci-app-watchdog', 'luci-app-taskplan',
-        'luci-app-accesscontrol-plus', 'luci-app-vantage',
+        'luci-app-accesscontrol-plus',
         'luci-app-package-manager', 'luci-app-firewall',
         'luci-app-poweroffdevice', 'luci-app-owq-wol', 'luci-app-accesscontrol']),
     ('内网测速', ['luci-app-homebox']),
@@ -44,7 +44,7 @@ groups = [
     ('集客 AC 控制器（仅 040G-MD）', ['luci-app-gecoosac']),
     ('USB 打印', ['luci-app-usb-printer', 'luci-app-p910nd']),
     ('主题 / 包管理', [
-        'luci-app-package-manager', 'luci-theme-argon', 'luci-theme-bootstrap',
+        'luci-app-package-manager', 'luci-theme-vantage', 'luci-theme-bootstrap',
         'luci-theme-fluent', 'luci-theme-kucat']),
 ]
 

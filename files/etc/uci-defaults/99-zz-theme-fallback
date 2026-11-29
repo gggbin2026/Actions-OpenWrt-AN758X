@@ -1,0 +1,69 @@
+#!/bin/sh
+# 99-zz-theme-fallback —— v25 换主题后，防止 LuCI 指向已不存在的主题目录
+#
+# 本版移除 luci-theme-argon，改装 luci-theme-vantage。主题包自带
+#   root/etc/uci-defaults/30_luci-theme-vantage
+# 会注册 luci.themes.Vantage 并在「条目为新增且非 PKG_UPGRADE」时设
+#   luci.main.mediaurlbase=/luci-static/vantage
+#
+# 但跨版本 sysupgrade 勾「保留配置」时，旧 /etc/config/luci 里的
+# mediaurlbase 仍是 /luci-static/argon —— 目录已不在固件里，LuCI 会白屏 /
+# 样式全丢（恩山帖「更新后台进不去」最可能的成因）。30_ 脚本在
+# PKG_UPGRADE=1 时不动 mediaurlbase，所以这里补一道自愈。
+#
+# 本脚本 99-zz 开头，在主题包的 30_ 之后执行；只在「指向的目录不存在」
+# 或「Vantage 未注册」时才动手，正常启动零改动、不覆盖管理员自选主题。
+set -u
+log() { logger -t theme-fallback "$1" 2>/dev/null || echo "$1"; }
+
+CHANGED=0
+MEDIA="$(uci -q get luci.main.mediaurlbase 2>/dev/null)"
+
+# 1) 清掉指向已移除主题的注册项（Argon 已不编入，条目留着只会误导 LuCI）
+for t in Argon; do
+  v="$(uci -q get luci.themes.$t 2>/dev/null)"
+  if [ -n "$v" ]; then
+    case "$v" in
+      /luci-static/*)
+        [ -d "/www$v" ] || {
+          uci -q delete "luci.themes.$t"
+          CHANGED=1
+          log "删除失效主题注册 $t=$v"
+        }
+        ;;
+    esac
+  fi
+done
+
+# 2) mediaurlbase 指向的目录必须真实存在，否则切到 Vantage → Bootstrap
+OK=0
+if [ -n "$MEDIA" ]; then
+  case "$MEDIA" in
+    /luci-static/*) [ -d "/www$MEDIA" ] && OK=1 ;;
+  esac
+fi
+if [ "$OK" != 1 ]; then
+  for cand in /luci-static/vantage /luci-static/bootstrap; do
+    if [ -d "/www$cand" ]; then
+      uci -q set luci.main.mediaurlbase="$cand"
+      CHANGED=1
+      log "mediaurlbase 由 '${MEDIA:-<空>}' 自愈为 $cand"
+      break
+    fi
+  done
+fi
+
+# 3) 主题文件在却没注册（保留配置盖掉了 30_ 的结果）→ 补注册，
+#    让「系统 → 语言与界面」里能看见 Vantage
+if [ -d /www/luci-static/vantage ] && [ -z "$(uci -q get luci.themes.Vantage 2>/dev/null)" ]; then
+  uci -q set luci.themes.Vantage=/luci-static/vantage
+  CHANGED=1
+  log "补注册 luci.themes.Vantage"
+fi
+
+if [ "$CHANGED" = 1 ]; then
+  uci -q commit luci
+  rm -f /tmp/luci-indexcache* /tmp/luci-modulecache* 2>/dev/null
+  log "已提交 /etc/config/luci 并清 LuCI 缓存"
+fi
+exit 0

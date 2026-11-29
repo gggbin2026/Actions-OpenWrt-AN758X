@@ -13,6 +13,9 @@ echo "拉取可选插件 (diy-part1.sh)"
 echo "=========================================="
 PKG_DIR="package/custom"
 mkdir -p "$PKG_DIR"
+# 反复编译用的静态覆盖文件（custom/）在仓库 checkout 根，绝对路径访问，
+# 不受 diy 运行 cwd（$BUILD_ROOT/openwrt）影响，也不会因 warm-cache 丢路径。
+CUSTOM_DIR="${GITHUB_WORKSPACE:-$PWD}/custom"
 # ---------------------------------------------------------
 # 插件开关
 # 默认开启：Airoha SoC 状态页（config 里已 =y，必须拉否则 defconfig 会剔除）
@@ -69,7 +72,7 @@ ADD_AIROHA_FANCONTROL=false
 ADD_AIROHA_MESH=false
 ADD_AIROHA_NPU_V2=false
 AIROHA_PKGS=""
-ADD_FLUENT=false       # ★ 去重：第三个主题（argon/bootstrap 已够），config 无 =y，白 clone
+ADD_FLUENT=false       # ★ 去重：第三个主题（Vantage/bootstrap 已够），config 无 =y，白 clone
 ADD_FLUENT_LITE=false  # luci-theme-fluent-lite：轻量版（与 fluent 互斥，二选一）
 ADD_FLUENT_DASH=false  # luci-mod-fluentdashboard：可选状态概览卡片
 ADD_PASSWALL=true      # luci-app-passwall（只用 feeds 的依赖包）
@@ -91,7 +94,8 @@ ADD_GECOOSAC=true      # ★ 仅 040G-MD 生效（段内按 PROFILE 判定），
 ADD_DDNS=true          # ★ ddns-scripts + luci-app-ddns（官方 feeds 自带，无需 clone，只写 config）
 ADD_NFT_QOS=true       # ★ nft-qos + luci-app-nft-qos（官方 packages/luci feeds 自带，无需 clone，只写 config）
 ADD_HOMEBOX=true       # ★ 2026-11-24 用户要求恢复：Homebox 默认自启 :3300，三件套已回位
-ADD_VANTAGE=true       # ★ luci-app-vantage：实时网络仪表盘【一般插件，不是主题】+ 自带简体中文 po
+ADD_VANTAGE=false      # ★ v25 移除：luci-app-vantage 仪表盘 app（遮挡/裁切来源，不再编入）
+ADD_VANTAGE_THEME=true # ★ v25 新增：luci-theme-vantage 主题（外壳/登录页/Ctrl+K），只依赖 +luci-base
 ADD_EASYTIER=false     # ★ 去重：与 Tailscale 同为异地组网，两者 config 都无 =y → 都关（省 Rust 编译）
 ADD_POWEROFF=true      # luci-app-poweroffdevice（关机）
 ADD_OWQ_WOL=true       # luci-app-owq-wol（网络唤醒，依赖 etherwake）
@@ -602,89 +606,84 @@ if [ "$ADD_HOMEBOX" = "true" ]; then
   fi
 fi
 
-# --- luci-app-vantage（实时网络仪表盘，一般插件，不是主题）-----------------
-# 上游 anothaDev/luci-theme-vantage 同时提供三个包：
-#   luci-theme-vantage      → 主题（改 LuCI 外观/登录页/Ctrl+K）      ❌ 明确不装
-#   luci-app-vantage        → 仪表盘 app（一般插件，独立可用）         ✅ 本段只装它
-#   luci-app-vantage-aps    → 配对其它 AP 的可选扩展                  ❌ 不装
+# --- luci-theme-vantage（LuCI 主题，v25 起是唯一界面主题）-------------------
+# 上游 anothaDev/luci-theme-vantage v1.1.1 同一个仓库提供三个包：
+#   luci-theme-vantage      → 主题（外壳/侧边栏/登录页/Ctrl+K/明暗模式）  ✅ 本段只装它
+#   luci-app-vantage        → 实时网络仪表盘 app（另一个包）              ❌ v25 已移除
+#   luci-app-vantage-aps    → 配对其它 AP 的扩展                          ❌ 不装
 #
-# ⚠ 为什么不装主题：恩山 8497992 帖 3#/4#/7# 有人反馈「更新后台进不去」，
-#   点评归因为「vantage 界面」，长按 30 秒重置才恢复。用户明确要求「不是主题，
-#   就是一般插件」，所以这里只拷 app 目录；当前主题仍是 luci-theme-argon，
-#   luci.main.mediaurlbase 一个字节都不动，从根上避开那类登录页/外壳问题。
-#   上游 README 也写明：dashboard 单独装时在任何主题下都能工作。
+# ★ 为什么 v25 改成「要主题、不要 app」：
+#   v21~v24 装的是 app、主题用 ARGON，两边 CSS 打架（ARGON 用 ID+伪类把
+#   #vt-app 强制 flex 化、全局 h2/h3 变标题条）→ 分组标题压字、卡片裁切。
+#   现在两个冲突源同时去掉：app 不编、ARGON 不编，仪表盘兼容层整套撤销，
+#   从根上不再有样式冲突。主题本身只依赖 +luci-base，可独立工作。
 #
-# 中文：上游自带 po/zh_Hans/vantage.po（3939 行完整简体中文），luci.mk 会据此
-#   生成 luci-i18n-vantage-zh-cn（LUCI_LC_ALIAS.zh_Hans=zh-cn）。三份 config
-#   里已有 CONFIG_LUCI_LANG_zh_Hans=y + luci-i18n-base-zh-cn=y，中文环境现成。
+# ★ 主题如何生效（不需要我们手写 uci-defaults）：
+#   上游 root/etc/uci-defaults/30_luci-theme-vantage 会注册
+#     luci.themes.Vantage=/luci-static/vantage
+#   并在条目为新增、且非 PKG_UPGRADE 时设
+#     luci.main.mediaurlbase=/luci-static/vantage
+#   包还自带 /etc/config/vantage_theme（明暗/登录页/布局等）、
+#   ucode/template/themes/vantage/{header,footer,sysauth}.ut、rpcd ACL。
+#   中文包名是 luci-i18n-vantage-theme-zh-cn（LUCI_BASENAME:=vantage-theme，
+#   po/zh_Hans/vantage-theme.po），不是 app 的 luci-i18n-vantage-zh-cn。
 #
-# 依赖已逐个查过底座 pbs05/ponwrt master，全部真实存在（不用降级 hack）：
-#   package/system/rpcd/Makefile        → rpcd / rpcd-mod-iwinfo / rpcd-mod-ucode
-#   package/utils/ucode/Makefile        → ucode / libucode / ucode-mod-{fs,uci,ubus,rtnl,nl80211}
-#   feeds/luci/luci.mk                  → 存在（Makefile include 的就是它）
+# ⚠ 已知风险与兜底：恩山 8497992 帖有人反馈「更新后台进不去」。最可能的
+#   成因是跨版本 sysupgrade 勾了「保留配置」，旧 /etc/config/luci 里
+#   mediaurlbase 仍指向已删除的 /luci-static/argon → 目录不存在 → 白屏。
+#   主题包的 30_ 脚本在 PKG_UPGRADE=1 时不改 mediaurlbase，所以本仓库补了
+#   files/etc/uci-defaults/99-zz-theme-fallback（99-zz 在 30_ 之后执行）：
+#   检测目标目录不存在就自愈切到 Vantage → Bootstrap，并清失效的 Argon 注册。
+#   Bootstrap 必须保留：既是 LuCI 基础主题，也是主题包 postrm 的回退目标。
+#
+# ★ 锁 v1.1.1 tag，不跟 main 漂移；结构与中文 po 逐项护栏，缺一即早退，
+#   避免编出一个没有模板/注册脚本的半残主题。
 # ------------------------------------------------------------------------
-if [ "$ADD_VANTAGE" = "true" ]; then
-  VT_TMP="$(mktemp -d)/vantage"
-  # 锁 v1.1.1 tag，不跟 main 漂移；-b <tag> 会进 detached HEAD，结构可复现
-  if clone https://github.com/anothaDev/luci-theme-vantage "$VT_TMP" v1.1.1 \
-     && [ -f "$VT_TMP/luci-app-vantage/Makefile" ]; then
-    # 结构护栏：缺任何一项都说明上游改版，宁可停下也不要编出一个半残的仪表盘
-    VT_MK="$VT_TMP/luci-app-vantage/Makefile"
-    grep -q 'LUCI_DEPENDS.*rpcd-mod-ucode' "$VT_MK" \
-      || { echo "::error::luci-app-vantage Makefile 依赖结构变了，请核对 v1.1.1"; exit 1; }
-    [ -f "$VT_TMP/luci-app-vantage/po/zh_Hans/vantage.po" ] \
-      || { echo "::error::缺 po/zh_Hans/vantage.po，中文包 luci-i18n-vantage-zh-cn 生成不了"; exit 1; }
-    [ -f "$VT_TMP/luci-app-vantage/root/usr/share/luci/menu.d/zz-luci-app-vantage.json" ] \
-      || { echo "::error::缺 menu.d 注册文件，admin/dashboard 不会出现"; exit 1; }
-    rm -rf "$PKG_DIR/luci-app-vantage" && cp -r "$VT_TMP/luci-app-vantage" "$PKG_DIR/"
-    # 再次确认没把主题带进来（双保险）
-    # 注意：不能写 `[ -d ... ] && rm -rf ...` —— set -e 下目录不存在时
-    # 整个 AND list 返回 1 会把脚本直接打断。无条件 rm 更稳。
-    rm -rf "$PKG_DIR/luci-theme-vantage" 2>/dev/null || true
-    echo "✅ 已拷贝: luci-app-vantage（含 zh_Hans 中文 po；主题未拷贝）"
-    # ★ 2026-11-29 用户「系统里插件仪表盘显示有问题」：
-    #   v1.1.1 的 app.css 只用 :where()（特异性 0）重置了 header/footer/
-    #   h2~h4/label/button，赢不了 ARGON 主题的 `.cbi-section h3` 之类的
-    #   元素+类选择器。结果仪表盘分组标题被套上蓝紫渐变标题条（固定高度
-    #   + overflow），文字与控件被压住/裁切，卡片右侧也溢出容器。
-    #   这里按内容追加一段补丁 CSS（带 marker 幂等），只清「外观」属性，
-    #   不碰 position/display/flex/width 等布局属性，Vantage 自己的 .vt-*
-    #   规则仍然生效。编译期注入，不依赖上游改版。
-    VT_CSS="$PKG_DIR/luci-app-vantage/htdocs/luci-static/resources/vantage/app.css"
-    if [ -f "$VT_CSS" ] && ! grep -qF 'VT_ARGON_FIX_V1' "$VT_CSS"; then
-      cat >> "$VT_CSS" <<'VTCSS'
-
-/* ==== VT_ARGON_FIX_V1：AN758X / ARGON 主题兼容补丁（编译期注入）====
-   .vt-app.vt-app 把特异性提到 (0,0,2,0)，高于主题的 (0,0,1,1)；
-   只重置外观，不动布局，Vantage 自己的 .vt-* 依旧生效。 */
-.vt-app.vt-app :is(h1,h2,h3,h4,h5,h6,legend,fieldset) {
-  background: transparent; background-image: none; box-shadow: none;
-  text-shadow: none; border: 0; border-radius: 0; color: inherit;
-  height: auto; min-height: 0; max-height: none; line-height: 1.25;
-  margin: 0; padding: 0; text-indent: 0; white-space: normal;
-  overflow: visible; float: none;
-}
-.vt-app.vt-app :is(h1,h2,h3,h4,h5,h6,legend,fieldset)::before,
-.vt-app.vt-app :is(h1,h2,h3,h4,h5,h6,legend,fieldset)::after { content: none; }
-.vt-app.vt-app .vt-body { max-width: 100%; overflow-x: clip; }
-.vt-app.vt-app :is(.vt-tile,.vt-chip,.vt-ov,.vt-head-text) { min-width: 0; max-width: 100%; }
-/* 页面级标题条在 .vt-app 之外，由 LuCI 主题渲染；:has() 只在仪表盘页生效 */
-#maincontent:has(#vt-app) > :is(h1,h2,h3),
-#maincontent:has(#vt-app) .cbi-map > :is(h1,h2,h3) {
-  background: transparent; background-image: none; box-shadow: none;
-  height: auto; min-height: 0; line-height: 1.3; overflow: visible;
-  text-overflow: clip; white-space: normal; border-bottom: 0;
-}
-VTCSS
-      echo "✅ Vantage 仪表盘：已注入 ARGON 主题兼容补丁（标题条/文字裁切/卡片溢出）"
-    elif [ -f "$VT_CSS" ]; then
-      echo "ℹ Vantage 仪表盘补丁已存在（幂等，跳过）"
-    else
-      echo "::warning::缺 $VT_CSS，仪表盘主题兼容补丁未注入（不阻断编译）"
-    fi
-  else
-    echo "::error::luci-app-vantage 拉取失败或结构变化"
+if [ "$ADD_VANTAGE_THEME" = "true" ]; then
+  VT_TMP="$(mktemp -d)/vantage-theme"
+  if ! clone https://github.com/anothaDev/luci-theme-vantage "$VT_TMP" v1.1.1 \
+     || [ ! -f "$VT_TMP/luci-theme-vantage/Makefile" ]; then
+    echo "::error::luci-theme-vantage v1.1.1 拉取失败或结构变化（本版唯一主题，直接早退）"
+    exit 1
   fi
+  VT_SRC="$VT_TMP/luci-theme-vantage"
+  for f in Makefile \
+           root/etc/uci-defaults/30_luci-theme-vantage \
+           root/etc/config/vantage_theme \
+           root/usr/share/rpcd/acl.d/luci-theme-vantage.json \
+           ucode/template/themes/vantage/header.ut \
+           ucode/template/themes/vantage/footer.ut \
+           ucode/template/themes/vantage/sysauth.ut \
+           htdocs/luci-static/vantage/vantage.css \
+           po/zh_Hans/vantage-theme.po; do
+    [ -f "$VT_SRC/$f" ] || {
+      echo "::error::luci-theme-vantage v1.1.1 缺 $f（上游改结构了？）"
+      exit 1
+    }
+  done
+  grep -q 'LUCI_DEPENDS:=+luci-base' "$VT_SRC/Makefile" \
+    || { echo "::error::主题依赖结构变了（应只依赖 +luci-base，不该拖 app）"; exit 1; }
+  grep -q 'LUCI_BASENAME:=vantage-theme' "$VT_SRC/Makefile" \
+    || { echo "::error::LUCI_BASENAME 变了，中文包会叫错名字"; exit 1; }
+  grep -qF 'luci.main.mediaurlbase=/luci-static/vantage' "$VT_SRC/root/etc/uci-defaults/30_luci-theme-vantage" \
+    || { echo "::error::上游注册脚本不再设置 mediaurlbase，主题可能不生效"; exit 1; }
+
+  rm -rf "$PKG_DIR/luci-theme-vantage"
+  cp -a "$VT_SRC" "$PKG_DIR/luci-theme-vantage"
+  echo "✅ 已拷贝: luci-theme-vantage v1.1.1（唯一界面主题）"
+  echo "ℹ 注册: 30_luci-theme-vantage → luci.themes.Vantage + mediaurlbase=/luci-static/vantage"
+  echo "ℹ 兜底: files/etc/uci-defaults/99-zz-theme-fallback（保留配置时自愈）"
+  rm -rf "$VT_TMP"
+fi
+
+# ★ v25：luci-app-vantage 及其静态兼容层已整体撤销。
+#   不再 clone app 目录、不再注入 custom/vantage/*、不再有 V2 CSS / loadCss 兜底。
+#   若哪天要恢复 app：把 ADD_VANTAGE 改回 true、补回 configs 两行 =y，
+#   并把 v24 包的 custom/vantage/ 三件套与 diy 的静态覆盖段一起恢复。
+if [ "$ADD_VANTAGE" = "true" ]; then
+  echo "::error::ADD_VANTAGE 又被打开了 —— v25 起不要仪表盘 app（与 Vantage 主题不是同一个包）；"
+  echo "        configs 里 luci-app-vantage / luci-i18n-vantage-zh-cn 仍是 is not set，且静态兼容层已删除"
+  exit 1
 fi
 
 # --- SmartDNS【本版已移除】-------------------------------------------
@@ -948,21 +947,22 @@ if [ "$ADD_GECOOSAC" = "true" ] && [ "$GECOOSAC_PROFILE" = "nokia_xg-040g-md-ubi
       GEC_MISS="$GEC_MISS po-zh_Hans"
     fi
 
-    # ★ 中文版关键修复：controller 第 8 行 "Control" 是裸字符串，没包 _()，
-    #   po 里 "Control"→"管控" 永远用不上，侧边栏显示英文 Control。
+    # ★ v24：中文菜单改为「仓库静态文件」custom/gecoosac/gecoosac.lua，
+    #   整体覆盖 controller，不再用 sed 按内容替换（上游一改就失效）。
     CTRL="$PKG_DIR/luci-app-gecoosac/luasrc/controller/gecoosac.lua"
-    if [ -f "$CTRL" ]; then
-      if grep -qF 'firstchild(), "Control", 44' "$CTRL"; then
-        sed -i 's/firstchild(), "Control", 44/firstchild(), _("Control"), 44/' "$CTRL"
-        echo '✅ 集客 AC 菜单 Control → _("Control")（po 里已有「管控」翻译）'
-      fi
-      if ! grep -qF 'firstchild(), _("Control"), 44' "$CTRL"; then
-        echo '::error::集客 AC 菜单标题未改成 _("Control")，侧边栏会是英文 Control'
-        GEC_MISS="$GEC_MISS controller-Control"
-      fi
-    else
+    GEC_CTRL="$CUSTOM_DIR/gecoosac/gecoosac.lua"
+    if [ ! -f "$GEC_CTRL" ]; then
+      echo "::error::缺静态覆盖文件 $GEC_CTRL（集客 AC 菜单会是英文 Control）"
+      GEC_MISS="$GEC_MISS controller-static"
+    elif ! grep -qF 'firstchild(), _("Control"), 44' "$GEC_CTRL"; then
+      echo "::error::$GEC_CTRL 里没有 _(\"Control\")，中文菜单不会生效"
+      GEC_MISS="$GEC_MISS controller-Control"
+    elif [ ! -f "$CTRL" ]; then
       echo "::error::集客 AC 缺 luasrc/controller/gecoosac.lua"
       GEC_MISS="$GEC_MISS controller"
+    else
+      cp "$GEC_CTRL" "$CTRL" || { echo "::error::覆盖集客 AC controller 失败"; GEC_MISS="$GEC_MISS controller-cp"; }
+      echo '✅ 集客 AC 菜单：静态 controller 已覆盖（Control → _("Control")）'
     fi
 
     # 中文翻译完整性：源码里 21 个可翻译字符串逐条核对过，po 的 24 条
@@ -1421,7 +1421,8 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
   [ "$ADD_HOMEBOX"    = "true" ] && REQUIRED="$REQUIRED homebox luci-app-homebox"
   # 定制增强：只校验 app 本体；中文包 luci-i18n-vantage-zh-cn 由 luci.mk 按 po 动态生成，
   # 不在 package 目录里以独立目录出现，放进这里会误报「未进索引」。
-  [ "$ADD_VANTAGE"   = "true" ] && REQUIRED="$REQUIRED luci-app-vantage"
+  [ "$ADD_VANTAGE_THEME" = "true" ] && REQUIRED="$REQUIRED luci-theme-vantage"
+  [ "$ADD_VANTAGE"       = "true" ] && REQUIRED="$REQUIRED luci-app-vantage"
   # 本轮 6 个新插件：只校验「有实体目录」的包本体；中文包由 luci.mk 动态生成，
   # 放进来会误报「未进索引」。kmod-oaf / snmpd-nossl / bash / ttyd 是 feed 自带，
   # 也不进 REQUIRED（靠 config 的 =y + workflow 自检兜底）。

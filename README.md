@@ -19,7 +19,7 @@
 > 「网络 → DHCP/DNS」页面是 `dnsmasq`（仅 DHCP + 缓存，不配上游），属系统基础设施**不是 DNS 插件**，不能删；SmartDNS 整组已移除。若 LuCI 里仍出现「SmartDNS」菜单，是旧配置残留，重刷时不要勾「保留配置」或执行 `DNS_现机清理.sh`。：`dns_shunt=chinadns-ng` + `dns_redirect=1`；系统 dnsmasq 只留 DHCP/缓存，不配上游；SmartDNS 已整组移除 |
 > | DDNS | **只留花生壳 `oray.com`**：Lucky 移除，首启清掉其余 93 个 provider |
 > | 测速 | 只留 `FastNet`（Homebox 移除） |
-> | 商店/主题 | iStore 移除（用 FastNet + apk 界面）；ARGON 主题 |
+> | 商店/主题 | iStore 移除（用 FastNet + apk 界面）；**Vantage 主题**（v25 起唯一界面主题，ARGON 与仪表盘 app 均不编入） |
 > | 出厂默认 | `192.168.1.1` / `root` `admin`、Asia/Shanghai、内网 NTP + option 42、IPv6 关闭、5G WiFi CN/HE160 |
 > | 发布 | 固件文件名末段 `YYYYMMDD-HHMM` 为编译日期（上海时间）；每次按时间新建 Release `fw-<机型>-<时间戳>-r<run>a<attempt>`，**只保留最近 5 次**；**下载页并列两个裸 `.itb`（刷机 + 救砖），不压缩、不用解压**，说明页只列机型/默认配置/插件 |
 >
@@ -125,9 +125,9 @@ CI 只能证明「编译通过、镜像里固件齐全」，不能证明「加�
 | DNS / 代理 | `luci-app-passwall` + `xray-core` / `sing-box` / `chinadns-ng` / `dns2socks` |
 | DDNS | `ddns-scripts` + `luci-app-ddns` + `ddns-scripts-services`（运行期收敛到只剩 `oray.com.json`） |
 | 测速 | `fastnet` / `luci-app-fastnet` / `linkease-app-entry` |
-| 系统 | `ttyd`、`watchdog`（登录失败拉黑）、`taskplan`、`accesscontrol-plus`、`vantage`、`nft-qos`、`luci-app-package-manager` |
+| 系统 | `ttyd`、`watchdog`（登录失败拉黑）、`taskplan`、`accesscontrol-plus`、`nft-qos`、`luci-app-package-manager` |
 | USB 打印 | `p910nd` / `printer-support` / `luci-app-usb-printer` + 全套 USB 内核模块 |
-| 主题 | `luci-theme-argon`（bootstrap 是 LuCI 基础主题，保留） |
+| 主题 | `luci-theme-vantage` + 中文包（唯一界面主题）；`luci-theme-bootstrap` 保留作 LuCI 基础主题 / 回退；ARGON 与 `luci-app-vantage` 仪表盘 app 已移除 |
 
 **简体中文包 15 个**。完整逐项见 `固件修复与配置总览.md`。
 
@@ -332,7 +332,7 @@ logread -e miaplus
 
 **开箱自启**：cron、sysntpd（NTP :123）、Homebox（:3300）、上网时间控制 Plus
 （nftables 后端，cron 每分钟重算）、rtp2httpd（**本版端口 4022**）、p910nd USB 打印
-（:9100，插上打印机即用）、ttyd / FastNet / Vantage / watchdog、DHCP Snooping 与
+（:9100，插上打印机即用）、ttyd / FastNet / watchdog、DHCP Snooping 与
 IGMP Snooping 两条 nft 规则。由
 `files/etc/uci-defaults/99-zzz-services-boot` 统一兜底。
 
@@ -342,3 +342,20 @@ rtp2httpd 节目源
 （填 `upstream_interface`）。
 
 完整清单、端口表、验证命令见 **`固件修复与配置总览.md`**。
+
+
+## 反复编译用的静态覆盖文件（custom/）
+
+`custom/` 存的是**每次编译都要打进插件包源码的成品文件**，由 `diy-part1.sh`
+整体 `cp` 覆盖，不再用 heredoc / sed 现场拼字符串。v25 起这里只剩
+`custom/gecoosac/gecoosac.lua`（集客 AC 菜单「管控」汉化，仅 040G-MD）；
+v24 的 `custom/vantage/` 三件套随仪表盘 app 一起撤销。详见 `custom/README.md`。
+
+## v25：主题切换
+
+本版**改用 `luci-theme-vantage` 主题**，移除 `luci-app-vantage` 仪表盘 app
+与 `luci-theme-argon`。两个 CSS 冲突源同时消失，整套仪表盘兼容层作废。
+主题自带 `30_luci-theme-vantage` 注册 `mediaurlbase=/luci-static/vantage`；
+仓库另加 `99-zz-theme-fallback`，在「保留配置」导致旧 ARGON 路径残留时自动
+切到 Vantage / Bootstrap。跨版本 sysupgrade **不要勾「保留配置」**；万一后台
+进不去，SSH 跑 `sh 主题_现机切换.sh bootstrap` 即可回退。

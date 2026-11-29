@@ -24,7 +24,9 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   REPO_BRANCH: ${{ github.event.inputs.branch || 'master' }}
   SOC: ${{ github.event.inputs.soc || 'an7581' }}
-  PROFILE: ${{ github.event.inputs.profile || 'fiberhome_hg5585f-ct' }}
+  # profile=both 是「两台并行」的伪机型，不能流进配置校验；
+  # jobs.build.env 会用 matrix.profile 覆盖成每台自己的机型。
+  PROFILE: ${{ github.event.inputs.profile == 'both' && 'fiberhome_hg5585f-ct' || github.event.inputs.profile || 'fiberhome_hg5585f-ct' }}
   BUILD_SCOPE: ${{ github.event.inputs.scope || 'firmware' }}
   IGNORE_CACHE: ${{ github.event.inputs.ignore_cache || 'false' }}
   FW_BUILD_TIME: ''                 # 留空 = 自动取构建时时间（Asia/Shanghai）
@@ -75,13 +77,14 @@ on:
           - an7581
           - an7583
       profile:
-        description: '机型 profile（本 fork 只维护这两台；all 已停用）'
+        description: '机型 profile（both = 两台一起并行编译；all 已停用）'
         required: true
         default: 'fiberhome_hg5585f-ct'
         type: choice
         options:
           - fiberhome_hg5585f-ct
           - nokia_xg-040g-md-ubi
+          - both
       opt_arm64ce:
         description: 'arm64 汇编加密实现（AN7581 走 NEON 位切片 / AN7583 走 CE，按 SoC 自动选）'
         required: false
@@ -182,15 +185,27 @@ permissions:
 
 jobs:
   build:
+    name: 编译固件 · ${{ matrix.profile }}
     runs-on: ubuntu-24.04
     # 首次冷构建（工具链+全量 kmod）易超时，建议先跑 toolchain-only 预热
     timeout-minutes: 350
 
-    # 供 cache-rollover 删旧代，它不重算 key
+    # profile=both → 两台各起一个独立 job 真正并行（各自 350 分钟，不共享磁盘）；
+    # 单机型 → 只起一个 job，行为与改之前完全一致。
+    # artifact 名 / DEVICE_NAME / Release tag 都含 profile，天然不撞名。
+    strategy:
+      fail-fast: false          # 一台失败不拖另一台
+      matrix:
+        profile: ${{ fromJSON(github.event.inputs.profile == 'both' && '["fiberhome_hg5585f-ct","nokia_xg-040g-md-ubi"]' || format('["{0}"]', github.event.inputs.profile || 'fiberhome_hg5585f-ct')) }}
+
+    # 供 cache-rollover 删旧代，它不重算 key。
+    # matrix 下两份 job 算出的 cache key 相同（key 不含机型、两台都是 an7581），取哪份都对。
     outputs:
       cache_prefix: ${{ steps.cache-key.outputs.prefix }}
       cache_key: ${{ steps.cache-key.outputs.key }}
     env:
+      # job 级 env 覆盖顶层：both 时每个 job 拿到自己的机型，不会变成 "both"
+      PROFILE: ${{ matrix.profile }}
       HAS_APP_CREDS: ${{ secrets.PRIVATE_SOURCE_APP_ID != '' && secrets.PRIVATE_SOURCE_APP_PRIVATE_KEY != '' }}
       HAS_PAT: ${{ secrets.PRIVATE_REPO_TOKEN != '' || secrets.FTTR_TOKEN != '' }}
 
@@ -441,7 +456,7 @@ jobs:
 
       - name: Probe FTTR repos visibility
         id: probe
-        if: ${{ env.PRIVATE_REPO != 'none' && (env.PROFILE == 'h3c_hm2004-du' || github.event.inputs.profile == 'h3c_hm2004-du') }}
+        if: ${{ env.PRIVATE_REPO != 'none' && env.PROFILE == 'h3c_hm2004-du' }}
         run: |
           NEED=false
           # 状态词走 stdout 给调用方捕获，人读的提示走 stderr（否则会被 $( ) 吃掉）
@@ -730,7 +745,8 @@ jobs:
           #   FastNet（外网/链路测速）与 Homebox（内网吞吐 :3300）测的不是同一段链路，不算重复。
           for p in lucky luci-app-lucky luci-i18n-lucky-zh-cn \
                    luci-app-openclash luci-app-mosdns \
-                   luci-app-tailscale luci-app-easytier luci-theme-fluent; do
+                   luci-app-tailscale luci-app-easytier luci-theme-fluent \
+                   luci-theme-argon luci-app-vantage luci-i18n-vantage-zh-cn; do
             LAST=$(grep -E "^CONFIG_PACKAGE_${p}=(y|m)|^# CONFIG_PACKAGE_${p} is not set" .config 2>/dev/null | tail -1)
             case "$LAST" in
               *"=y"|*"=m") DUP_ON="$DUP_ON $p" ;;
@@ -738,9 +754,19 @@ jobs:
           done
           if [ -n "$DUP_ON" ]; then
             echo "::error::插件去重校验失败，以下已剔除项又被启用:$DUP_ON"
+            echo "  v25：主题只留 luci-theme-vantage；ARGON 与仪表盘 app（luci-app-vantage）都不编入"
             echo "  DDNS 只留花生壳、代理只留 PassWall；组播代理 omcproxy + igmpproxy 两个都保留；FastNet + Homebox 并存"
             exit 1
           fi
+          # v25：唯一界面主题必须 =y，Bootstrap 作为 LuCI 基础主题 / 卸载回退目标必须保留
+          for p in luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-theme-bootstrap; do
+            LAST=$(grep -E "^CONFIG_PACKAGE_${p}=(y|m)|^# CONFIG_PACKAGE_${p} is not set" .config 2>/dev/null | tail -1)
+            case "$LAST" in
+              *"=y"*|*"=m"*) ;;
+              *) echo "::error::v25 主题校验失败：$p 未启用（唯一主题 Vantage + 中文包 + Bootstrap fallback 缺一不可）"; exit 1 ;;
+            esac
+          done
+          echo "✅ v25 主题组合：Vantage 唯一界面主题 / 中文包齐备 / ARGON 与仪表盘 app 均未编入 / Bootstrap 保留"
           # 必留项反查：组播双代理 + 唯一测速
           for p in omcproxy igmpproxy luci-app-igmpproxy fastnet luci-app-fastnet; do
             LAST=$(grep -E "^CONFIG_PACKAGE_${p}=(y|m)|^# CONFIG_PACKAGE_${p} is not set" .config 2>/dev/null | tail -1)
@@ -1059,7 +1085,7 @@ jobs:
               # ---------------------------------------------------------
               # ★ v21 汇总核查（2026-11-29，全部非阻断：缺了只提示，不 exit 1）
               #   IPv6 全关 / 顺序分配 IP / 双频无线 / rtp2httpd 唯一 4022 /
-              #   文件传输插件 / Vantage 仪表盘主题补丁。
+              #   文件传输插件 / 集客 AC 中文 / 主题自愈兜底。
               # ---------------------------------------------------------
               V21_WARN=""
               D=files/etc/uci-defaults/99-z-custom-defaults
@@ -1087,12 +1113,18 @@ jobs:
                        files/etc/config/filetransfer files/etc/uci-defaults/99-zz-filetransfer; do
                 [ -f "$f" ] || V21_WARN="$V21_WARN 缺:$f"
               done
-              grep -qF 'VT_ARGON_FIX_V1' "$GITHUB_WORKSPACE/diy-part1.sh" 2>/dev/null \
-                || V21_WARN="$V21_WARN vantage:未注入主题补丁"
+              for f in "$GITHUB_WORKSPACE/custom/gecoosac/gecoosac.lua" \
+                       "$GITHUB_WORKSPACE/files/etc/uci-defaults/99-zz-theme-fallback"; do
+                [ -f "$f" ] || V21_WARN="$V21_WARN 缺:${f##*/}"
+              done
+              grep -qF '_("Control")' "$GITHUB_WORKSPACE/custom/gecoosac/gecoosac.lua" 2>/dev/null \
+                || V21_WARN="$V21_WARN gecoosac:菜单未汉化"
+              grep -qF '/luci-static/vantage' "$GITHUB_WORKSPACE/files/etc/uci-defaults/99-zz-theme-fallback" 2>/dev/null \
+                || V21_WARN="$V21_WARN 主题:缺mediaurlbase自愈兜底"
               if [ -n "$V21_WARN" ]; then
                 echo "::warning::v22 核查有缺项:$V21_WARN（仅提示，不阻断编译）"
               else
-                echo "✅ v22 齐备：IPv6 全关 + 顺序分配 IP / 双频信道 auto + 2.4G 20-40MHz / HTTP 仅 4022 + FCC UDP 40000-40100 / 文件传输 / 仪表盘补丁"
+                echo "✅ v22 齐备：IPv6 全关 + 顺序分配 IP / 双频信道 auto + 2.4G 20-40MHz / HTTP 仅 4022 + FCC UDP 40000-40100 / 文件传输 / 集客 AC 中文 / Vantage 主题自愈兜底"
               fi
             fi
           fi
@@ -2522,7 +2554,7 @@ jobs:
             echo "| 需手动启用 | PassWall（填订阅→选节点→勾启用）、花生壳 DDNS（填 Oray 账号/域名）、igmpproxy/omcproxy（组播上游二选一）、rtp2httpd 节目源（填 upstream_interface） |"
             echo "| DNS | PassWall 独占（chinadns-ng 分流）；SmartDNS 已移除 |"
             echo "| 系统 DNS 服务 | **仅 \`dnsmasq\`**：只发 DHCP + 缓存，不配任何上游。**不是 DNS 插件**，删了 LAN 拿不到 IP、PassWall 也起不来 |"
-            echo "| 主题 / 语言 | ARGON / 简体中文 |"
+            echo "| 主题 / 语言 | **Vantage**（唯一界面主题，自带明暗模式 / Ctrl+K；Bootstrap 保留作 fallback）/ 简体中文 |"
             echo "| DHCP Snooping | **已启用**：br-lan 桥层（含有线 LAN 与 WiFi）丢弃私设 DHCP 的 OFFER/ACK，本机 dnsmasq 不受影响 |"
             echo "| Homebox 内网测速 | **默认自启** \`http://192.168.1.1:3300\`（LuCI「服务 → Homebox」） |"
             echo ""
@@ -2601,31 +2633,56 @@ jobs:
 
           BRANCH="${GITHUB_REF_NAME:-main}"
           API="repos/${REPO}/contents/${LOG_FILE}"
-          META="$(gh api "${API}?ref=${BRANCH}" 2>/dev/null || true)"
-          SHA="$(printf '%s' "$META" | jq -r '.sha // empty' 2>/dev/null || true)"
-          OLD="$(printf '%s' "$META" | jq -r '.content // empty' 2>/dev/null | base64 -d 2>/dev/null || true)"
-          if [ -z "$OLD" ]; then
-            # 用 printf 拼接：避免 YAML 块标量里出现 0 缩进的 '>' 行被误解析
-            OLD="$(printf '%s\n' \
-              '# 固件发布记录' \
-              '' \
-              '> 本文件由 Build PonWrt 每次成功发布后自动追加一行，可长期倒查。' \
-              '> 完整规则、机型对照、配置与插件清单见本页「出厂默认」与「内置插件」两段；' \
-              '> 每一次发布的详细说明见对应 Release 页面。' \
-              '' \
-              '| 编译时间（Asia/Shanghai） | 适用光猫 | profile | Release | 源码提交 | 备注 |' \
-              '|---|---|---|---|---|---|')"
-          fi
-          NEW="$(printf '%s\n%s\n' "$OLD" "$LINE")"
-          B64="$(printf '%s' "$NEW" | base64 -w0)"
-          if [ -n "$SHA" ]; then
-            gh api -X PUT "$API" -f message="chore: 记录固件发布 ${TAG}" \
-              -f content="$B64" -f sha="$SHA" -f branch="$BRANCH" >/dev/null
+
+          # profile=both 时两台并行发布，会同时写 RELEASES.md；
+          # Contents API 用 sha 做乐观锁，后写的那个会 409。
+          # 每轮重读文件内容再拼，失败最多重试 5 次，两台都能写进去。
+          OK=0
+          for TRY in 1 2 3 4 5; do
+            META="$(gh api "${API}?ref=${BRANCH}" 2>/dev/null || true)"
+            SHA="$(printf '%s' "$META" | jq -r '.sha // empty' 2>/dev/null || true)"
+            OLD="$(printf '%s' "$META" | jq -r '.content // empty' 2>/dev/null | base64 -d 2>/dev/null || true)"
+            if [ -z "$OLD" ]; then
+              # 用 printf 拼接：避免 YAML 块标量里出现 0 缩进的 '>' 行被误解析
+              OLD="$(printf '%s\n' \
+                '# 固件发布记录' \
+                '' \
+                '> 本文件由 Build PonWrt 每次成功发布后自动追加一行，可长期倒查。' \
+                '> 完整规则、机型对照、配置与插件清单见本页「出厂默认」与「内置插件」两段；' \
+                '> 每一次发布的详细说明见对应 Release 页面。' \
+                '' \
+                '| 编译时间（Asia/Shanghai） | 适用光猫 | profile | Release | 源码提交 | 备注 |' \
+                '|---|---|---|---|---|---|')"
+            fi
+            # 幂等：同一个 tag 已经写过就别重复追加
+            if printf '%s' "$OLD" | grep -Fq "${TAG}"; then
+              echo "ℹ 发布记录已存在，跳过重复追加"
+              OK=1
+              break
+            fi
+            NEW="$(printf '%s\n%s\n' "$OLD" "$LINE")"
+            B64="$(printf '%s' "$NEW" | base64 -w0)"
+            if [ -n "$SHA" ]; then
+              if gh api -X PUT "$API" -f message="chore: 记录固件发布 ${TAG}" \
+                   -f content="$B64" -f sha="$SHA" -f branch="$BRANCH" >/dev/null 2>&1; then
+                OK=1
+                break
+              fi
+            else
+              if gh api -X PUT "$API" -f message="chore: 创建固件发布记录 ${TAG}" \
+                   -f content="$B64" -f branch="$BRANCH" >/dev/null 2>&1; then
+                OK=1
+                break
+              fi
+            fi
+            echo "::warning::RELEASES.md 写入冲突（第 ${TRY} 次），重读后重试"
+            sleep $((TRY * 2))
+          done
+          if [ "$OK" = 1 ]; then
+            echo "✅ 已追加发布记录: ${LINE}"
           else
-            gh api -X PUT "$API" -f message="chore: 创建固件发布记录 ${TAG}" \
-              -f content="$B64" -f branch="$BRANCH" >/dev/null
+            echo "::warning::RELEASES.md 追加失败（固件已发布，不影响下载；下次编译会补）"
           fi
-          echo "✅ 已追加发布记录: ${LINE}"
 
       - name: Delete workflow runs
         # 默认停用：run 日志和 Artifact 是排查编译问题的唯一线索，
@@ -2671,6 +2728,11 @@ jobs:
           KEEP: ${{ env.KEEP_FW_RELEASES }}
           CURRENT_TAG: ${{ steps.tag.outputs.release_tag }}
         run: |
+          # profile=both 时两台并行发布，错峰 12 秒：后跑的能看到先跑的清理结果，
+          # 避免两个 job 同时列到同一批旧 tag、重复删同一个（会打无意义 warning）。
+          case "$PROFILE" in
+            nokia_xg-040g-md-ubi) sleep 12 ;;
+          esac
           echo "保留策略: fw-* Release 只保留最近 ${KEEP} 个（本次 ${CURRENT_TAG} 绝不删）"
           if ! gh release list --repo "$GITHUB_REPOSITORY" --limit 200 \
             --json tagName,createdAt \
