@@ -75,11 +75,28 @@ if [ -x /etc/init.d/rtp2httpd ]; then
     # 保证无论出厂还是升级，监听端口都确定是 4022。
     uci -q delete rtp2httpd.@rtp2httpd[0].listen 2>/dev/null || true
     uci -q add_list rtp2httpd.@rtp2httpd[0].listen='4022'
+    # ★ 2026-11-29「只要 4022，其它删除」只针对 HTTP 监听：
+    #   option port 是遗留单端口 HTTP 监听，必须删（init.d 只在 listen
+    #   计数为 0 时才回退读它，删了不影响 4022）。
+    uci -q delete rtp2httpd.@rtp2httpd[0].port 2>/dev/null || true
+    # ★ 2026-11-30 修订：fcc_listen_port_range **不删**。
+    #   它是 FCC 客户端 socket 的本地 UDP 端口池，不是 HTTP 监听端口。
+    #   上一版在这里 uci delete 会把用户后来在 LuCI「FCC 监听端口范围」
+    #   里填的值在跑现机脚本时抹掉 —— 这才是真会坏 FCC 的地方。
+    #   策略：为空补默认；非空但格式非法（须为 数字-数字）才规范化；
+    #   合法值（含用户自定义范围）原样保留。
+    FCCR="$(uci -q get rtp2httpd.@rtp2httpd[0].fcc_listen_port_range 2>/dev/null)"
+    if [ -z "$FCCR" ]; then
+      uci -q set rtp2httpd.@rtp2httpd[0].fcc_listen_port_range='40000-40100'
+    elif ! echo "$FCCR" | grep -qE '^[0-9]+-[0-9]+$'; then
+      uci -q set rtp2httpd.@rtp2httpd[0].fcc_listen_port_range='40000-40100'
+      log "FCC 端口范围 '$FCCR' 格式非法，已规范化为 40000-40100"
+    fi
     uci -q commit rtp2httpd
   fi
   /etc/init.d/rtp2httpd enable 2>/dev/null || true
   /etc/init.d/rtp2httpd restart 2>/dev/null || true
-  log "rtp2httpd 已 enable + restart（:4022 唯一监听；需在 LuCI 填 upstream_interface 才有节目源）"
+  log "rtp2httpd 已 enable + restart（HTTP 仅 :4022；option port 已删；FCC UDP 端口池保留；需填 upstream_interface 与 ?fcc= 才有快速换台）"
 else
   log "提示：rtp2httpd 未安装或非本机型，跳过"
 fi

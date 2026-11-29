@@ -642,6 +642,46 @@ if [ "$ADD_VANTAGE" = "true" ]; then
     # 整个 AND list 返回 1 会把脚本直接打断。无条件 rm 更稳。
     rm -rf "$PKG_DIR/luci-theme-vantage" 2>/dev/null || true
     echo "✅ 已拷贝: luci-app-vantage（含 zh_Hans 中文 po；主题未拷贝）"
+    # ★ 2026-11-29 用户「系统里插件仪表盘显示有问题」：
+    #   v1.1.1 的 app.css 只用 :where()（特异性 0）重置了 header/footer/
+    #   h2~h4/label/button，赢不了 ARGON 主题的 `.cbi-section h3` 之类的
+    #   元素+类选择器。结果仪表盘分组标题被套上蓝紫渐变标题条（固定高度
+    #   + overflow），文字与控件被压住/裁切，卡片右侧也溢出容器。
+    #   这里按内容追加一段补丁 CSS（带 marker 幂等），只清「外观」属性，
+    #   不碰 position/display/flex/width 等布局属性，Vantage 自己的 .vt-*
+    #   规则仍然生效。编译期注入，不依赖上游改版。
+    VT_CSS="$PKG_DIR/luci-app-vantage/htdocs/luci-static/resources/vantage/app.css"
+    if [ -f "$VT_CSS" ] && ! grep -qF 'VT_ARGON_FIX_V1' "$VT_CSS"; then
+      cat >> "$VT_CSS" <<'VTCSS'
+
+/* ==== VT_ARGON_FIX_V1：AN758X / ARGON 主题兼容补丁（编译期注入）====
+   .vt-app.vt-app 把特异性提到 (0,0,2,0)，高于主题的 (0,0,1,1)；
+   只重置外观，不动布局，Vantage 自己的 .vt-* 依旧生效。 */
+.vt-app.vt-app :is(h1,h2,h3,h4,h5,h6,legend,fieldset) {
+  background: transparent; background-image: none; box-shadow: none;
+  text-shadow: none; border: 0; border-radius: 0; color: inherit;
+  height: auto; min-height: 0; max-height: none; line-height: 1.25;
+  margin: 0; padding: 0; text-indent: 0; white-space: normal;
+  overflow: visible; float: none;
+}
+.vt-app.vt-app :is(h1,h2,h3,h4,h5,h6,legend,fieldset)::before,
+.vt-app.vt-app :is(h1,h2,h3,h4,h5,h6,legend,fieldset)::after { content: none; }
+.vt-app.vt-app .vt-body { max-width: 100%; overflow-x: clip; }
+.vt-app.vt-app :is(.vt-tile,.vt-chip,.vt-ov,.vt-head-text) { min-width: 0; max-width: 100%; }
+/* 页面级标题条在 .vt-app 之外，由 LuCI 主题渲染；:has() 只在仪表盘页生效 */
+#maincontent:has(#vt-app) > :is(h1,h2,h3),
+#maincontent:has(#vt-app) .cbi-map > :is(h1,h2,h3) {
+  background: transparent; background-image: none; box-shadow: none;
+  height: auto; min-height: 0; line-height: 1.3; overflow: visible;
+  text-overflow: clip; white-space: normal; border-bottom: 0;
+}
+VTCSS
+      echo "✅ Vantage 仪表盘：已注入 ARGON 主题兼容补丁（标题条/文字裁切/卡片溢出）"
+    elif [ -f "$VT_CSS" ]; then
+      echo "ℹ Vantage 仪表盘补丁已存在（幂等，跳过）"
+    else
+      echo "::warning::缺 $VT_CSS，仪表盘主题兼容补丁未注入（不阻断编译）"
+    fi
   else
     echo "::error::luci-app-vantage 拉取失败或结构变化"
   fi

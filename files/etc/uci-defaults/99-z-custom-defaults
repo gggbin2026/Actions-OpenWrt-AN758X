@@ -14,6 +14,7 @@
 #   3) 时区 Asia/Shanghai(CST-8)  4) DNS 缓存参数（不配上游，PassWall 独占）
 #   5) 内网 NTP server + DHCP option 42 + 防火墙放行 UDP 123
 #   6) 运行期关 IPv6（编译期符号已在 configs/*.config 里关掉）
+#   7) 顺序分配 IP（dnsmasq --dhcp-sequential-ip）
 #
 # ⚠ 只在首次开机生效。sysupgrade 若勾「保留配置」，旧 /etc/shadow、
 #   /etc/config/* 会盖回来 —— 跨版本升级务必不要保留配置。
@@ -58,7 +59,14 @@ if uci -q get dhcp.@dnsmasq[0] >/dev/null 2>&1; then
   uci -q set dhcp.@dnsmasq[0].cachesize='10000'
   uci -q set dhcp.@dnsmasq[0].dnsforwardmax='1000'
   uci -q set dhcp.@dnsmasq[0].rebind_protection='0'
-  log "dnsmasq: cachesize=10000 重绑定保护=关；不配上游，DNS 由 PassWall 独占"
+  # ★ 顺序分配 IP（LuCI：网络 → DHCP/DNS → 高级设置 → 顺序分配 IP）
+  #   dnsmasq.init 里 append_bool sequential_ip "--dhcp-sequential-ip"，
+  #   开启后按地址池顺序发 IP，而不是按客户端 MAC 哈希。
+  uci -q set dhcp.@dnsmasq[0].sequential_ip='1'
+  # ★ 过滤 IPv6 AAAA 记录：内核 IPv6 栈已关，客户端拿到 AAAA 也连不上，
+  #   直接不返回，避免「IPv6 还活着」的错觉。
+  uci -q set dhcp.@dnsmasq[0].filter_aaaa='1'
+  log "dnsmasq: cachesize=10000 重绑定保护=关 sequential_ip=1 filter_aaaa=1；不配上游，DNS 由 PassWall 独占"
 else
   log "警告：dhcp.@dnsmasq[0] 不存在，DNS 缓存参数未写入"
 fi
@@ -96,21 +104,64 @@ UCI
 log "NTP: enable_server=1, DHCP option 42, 防火墙放行 UDP 123"
 
 # ---------------------------------------------------------------
-# 5. 运行期关 IPv6（编译期 CONFIG_IPV6 / CONFIG_KERNEL_IPV6 已关）
-#    编译期已经把 odhcp6c / odhcpd-ipv6only / luci-proto-ipv6 剔除，
-#    这里再清掉残留配置，避免旧配置升级时回魂。
+# 5. ★ IPv6 全关（用户 2026-11-29：凡是涉及 IPv6 的默认都关闭）
+#    编译期 CONFIG_IPV6 / CONFIG_KERNEL_IPV6 已 is not set，
+#    odhcp6c / odhcpd-ipv6only / luci-proto-ipv6 / dnsmasq_full_dhcpv6
+#    也全部未编入（configs/*.config 实读确认无一个 IPv6 包 =y）。
+#
+#    但 /bin/config_generate 首次开机仍会无条件生成：
+#        config globals 'globals' / option dhcp_default_duid 'auto'
+#    并在内核存在 /proc/sys/net/ipv6 时生成 ula_prefix / ip6assign /
+#    <if>6 接口 / ipv6=1 —— 旧 overlay 升级时更会整组带回来。
+#    下面逐项清干净，对应 LuCI 里的四个开关：
+#      · 网络 → 接口 → 全局网络选项：IPv6 ULA 前缀 / 默认 DUID
+#      · 网络 → 接口 → WAN 高级设置：获取 IPv6 地址 / 委托 IPv6 前缀
+#      · 网络 → 接口 → LAN 高级设置：委派 IPv6 前缀 / IPv6 分配长度
+#      · LAN → DHCP 服务器 → IPv6 设置：RA / DHCPv6 / NDP 代理
 # ---------------------------------------------------------------
-uci -q delete network.wan6 2>/dev/null
+
+# 5.1 全局：删默认 DUID + ULA 前缀
+#     dhcp_default_duid 官方说明：删掉它会退回基于 MAC 的 type 3 DUID；
+#     本固件 IPv6 全关，两个都不需要。
+uci -q delete network.globals.dhcp_default_duid 2>/dev/null
 uci -q delete network.globals.ula_prefix 2>/dev/null
-uci -q delete dhcp.lan.ra 2>/dev/null
-uci -q delete dhcp.lan.dhcpv6 2>/dev/null
-uci -q delete dhcp.lan.ndp 2>/dev/null
-uci -q delete dhcp.lan.ra_management 2>/dev/null
+
+# 5.2 删 WAN6 / 所有 DHCPv6 别名接口（含新版 wan_6）
+uci -q delete network.wan6 2>/dev/null
+uci -q delete network.wan_6 2>/dev/null
+for sec in $(uci -q show network 2>/dev/null | sed -n "s/^network\.\([A-Za-z0-9_-]*\)\.proto='dhcpv6'$/\1/p"); do
+  uci -q delete "network.$sec" 2>/dev/null
+  log "IPv6: 已删 DHCPv6 接口 $sec"
+done
+
+# 5.3 逐接口清 IPv6 字段 + 显式关「获取 IPv6」「委派 IPv6 前缀」
+#     delegate='0' 是 LuCI「委派 IPv6 前缀」复选框的关闭值；
+#     ipv6='0' 是「获取 IPv6 地址」的关闭值；ip6assign 是「IPv6 分配长度」。
+for sec in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\([A-Za-z0-9_-]*\)=interface$/\1/p'); do
+  [ "$sec" = "loopback" ] && continue   # 回环口不参与 IPv6，别给它加无关字段
+  for k in ip6assign ip6class ip6hint ip6prefix ip6ifaceid ip6weight; do
+    uci -q delete "network.$sec.$k" 2>/dev/null
+  done
+  uci -q set "network.$sec.ipv6=0"
+  uci -q set "network.$sec.delegate=0"
+done
+
+# 5.4 LAN / WAN 的 DHCPv6、RA、NDP 全部「禁用」（LuCI 里显示为禁用，不是留空）
+for k in ra dhcpv6 ndp ra_management ra_default ra_flags ra_slaac ra_offlink ndproxy_slave ndproxy_routing master; do
+  uci -q delete "dhcp.lan.$k" 2>/dev/null
+done
+uci -q set dhcp.lan.ra='disabled'
+uci -q set dhcp.lan.dhcpv6='disabled'
+uci -q set dhcp.lan.ndp='disabled'
+# 5.5 全局 dnsmasq 过滤 AAAA（见第 3 段），PassWall 的 IPv6 过滤也显式关
+uci -q set passwall.@global[0].filter_proxy_ipv6='0' 2>/dev/null
+
 uci -q commit network
 uci -q commit dhcp
+uci -q commit passwall 2>/dev/null
 if [ -x /etc/init.d/odhcpd ]; then
   /etc/init.d/odhcpd disable >/dev/null 2>&1 || true
+  /etc/init.d/odhcpd stop    >/dev/null 2>&1 || true
 fi
-log "IPv6: wan6 / ULA / RA / DHCPv6 / NDP 已清，odhcpd 已禁用（若存在）"
-
+log "IPv6 全关：DUID/ULA/WAN6/所有 DHCPv6 接口/ip6assign/ipv6/delegate/RA/DHCPv6/NDP 均已清；sequential_ip=1；odhcpd 已停"
 exit 0

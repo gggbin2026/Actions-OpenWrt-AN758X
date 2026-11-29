@@ -24,8 +24,13 @@ for F in /etc/rc.d/*smartdns*; do
 done
 
 # LuCI 菜单 / controller / 视图（旧 overlay 里可能有，新固件 squashfs 里没有）
+# ★ 2026-11-29 补强：新版 SmartDNS 是 JS 前端，残留落在
+#   /www/luci-static/resources/view/smartdns/ 与 /usr/share/luci/menu.d/，
+#   旧版是 luasrc/controller/*.lua。四类目录一起扫，避免「菜单还在」。
 for D in /usr/lib/lua/luci/controller /usr/lib/lua/luci/model \
-         /usr/lib/lua/luci/view /usr/share/luci/menu.d /usr/share/luci/modals; do
+         /usr/lib/lua/luci/view /usr/share/luci/menu.d /usr/share/luci/modals \
+         /usr/share/rpcd/acl.d /www/luci-static/resources/view \
+         /www/luci-static/resources/tools /etc/uci-defaults; do
   [ -d "$D" ] || continue
   find "$D" -maxdepth 4 -iname '*smartdns*' -type f -print 2>/dev/null | while read -r F; do
     rm -f -- "$F" 2>/dev/null
@@ -42,6 +47,6 @@ rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null
 if [ "$N" -gt 0 ]; then
   log "已清除 ${N} 个旧 SmartDNS 残留（配置/init/rc.d）；dnsmasq 与 PassWall 未改动"
 else
-  log "无 SmartDNS 残留；已刷新 LuCI 索引缓存（dnsmasq 仅 DHCP/缓存，属正常系统服务）"
+  log "无 SmartDNS 残留；已刷新 LuCI 索引缓存。注意：网络 → DHCP/DNS 页面是 dnsmasq-full 基础设施（LAN 靠它发 IP，PassWall 也硬依赖），不是第二个 DNS 插件，不能删"
 fi
 exit 0

@@ -1,7 +1,7 @@
 #!/bin/bash
 # ================================================================
 # diy-part2.sh —— 默认值定制（.config 加载后运行，cwd = ponwrt 根）
-#   1) 时区 CST-8 / Asia/Shanghai   2) 5G WiFi：CN / auto / HE160
+#   1) 时区 CST-8 / Asia/Shanghai   2) 全频段 WiFi：CN / channel auto / 2.4G 20/40MHz / 5G 160MHz
 #   3) 概览页 CPU 行 USR/SYS + 每核   4) 固件版本追加作者与构建时间
 # ================================================================
 
@@ -22,7 +22,7 @@ FW_AUTHOR="${FW_AUTHOR:-qwe}"
 FW_BUILD_TIME="${FW_BUILD_TIME:-}"
 FW_DESC_SUFFIX="${FW_DESC_SUFFIX:-}"
 
-echo "配置：5G country=$WIFI_5G_COUNTRY channel=$WIFI_5G_CHANNEL htmode=$WIFI_5G_HTMODE fallback=$WIFI_5G_FALLBACK"
+echo "配置：全频段 country=$WIFI_5G_COUNTRY channel=$WIFI_5G_CHANNEL；5G htmode=$WIFI_5G_HTMODE（回落 $WIFI_5G_FALLBACK）；2.4G 20/40MHz 共存"
 echo "配置：FW_AUTHOR=$FW_AUTHOR"
 
 # 1. 改 config_generate 默认值（首次开机生成的 /etc/config/system）
@@ -92,27 +92,30 @@ fi
 mkdir -p files/etc/uci-defaults
 cat > files/etc/uci-defaults/96-wifi-5g-cn <<UCEOF
 #!/bin/sh
-# 5G WiFi 默认值：国家码 CN、信道 auto、频宽 160MHz
-# 由 diy-part2.sh 生成（编译期常量注入）
+# 96-wifi-5g-cn —— 全频段 WiFi 出厂默认值（由 diy-part2.sh 编译期生成）
+# 2026-11-29 用户要求：
+#   · 无线信道「都要选自动」 → 2.4G / 5G 一律 channel='auto'
+#   · 2.4G「通道带宽选 20M/40M，要同时支持 20 和 40M」
+#       → 设 40MHz 系列 htmode。802.11 规定 40MHz AP 必须接受 20MHz
+#         客户端（20/40 共存），所以 HE40/EHT40 就是「同时支持 20 和 40M」；
+#         设 HE20 反而只剩 20MHz。配合 channel=auto 由驱动自动选主信道。
+#   · 5G 保持原口径：160MHz（不支持时回落 80MHz），vendor mtwifi 用 EHT。
+COUNTRY='CN'
+CHANNEL='auto'
+HTMODE_5G='HE160'
+FALLBACK_5G='HE80'
+HTMODE_5G_EHT='EHT160'
+FALLBACK_5G_EHT='EHT80'
+HTMODE_2G='HE40'
+HTMODE_2G_EHT='EHT40'
 
-COUNTRY='$WIFI_5G_COUNTRY'
-CHANNEL='$WIFI_5G_CHANNEL'
-HTMODE='$WIFI_5G_HTMODE'
-FALLBACK='$WIFI_5G_FALLBACK'
-# vendor（mtwifi）后端生成的就是 WiFi7 的 EHT160；用 HE160 覆盖等于把 5G
-# 降成 WiFi6，所以对 type=mtwifi 的设备改用 EHT。
-HTMODE_EHT='EHT160'
-FALLBACK_EHT='EHT80'
+log() { logger -t wifi-cn "\$@"; }
 
-log() { logger -t wifi-5g "\$@"; }
-
-# uci-defaults 可能在 wifi config 之前执行 —— 没生成就先生成
 if [ ! -f /etc/config/wireless ]; then
 	command -v wifi >/dev/null 2>&1 && wifi config >/dev/null 2>&1
 fi
 [ -f /etc/config/wireless ] || { log "未找到 /etc/config/wireless，跳过"; exit 0; }
 
-# 检测该 phy 是否支持 160MHz（兼容 "160 MHz" 与 "80+80 MHz" 两种表述）
 support_160() {
 	local phy="\$1"
 	[ -z "\$phy" ] && return 1
@@ -125,50 +128,50 @@ changed=0
 for dev in \$(uci -q show wireless | sed -n 's/^wireless\.\([A-Za-z0-9_-]*\)=wifi-device\$/\1/p'); do
 	band="\$(uci -q get wireless.\$dev.band 2>/dev/null)"
 	hwmode="\$(uci -q get wireless.\$dev.hwmode 2>/dev/null)"
-
-	# 只处理 5G：新版用 band='5g'，旧版用 hwmode='11a'
-	is5g=0
-	[ "\$band" = "5g" ] && is5g=1
-	[ -z "\$band" ] && [ "\$hwmode" = "11a" ] && is5g=1
-	[ "\$is5g" = "0" ] && continue
-
-	# 频宽：确认不支持 160MHz 才回落
-	# 取不到 phy 名时不检测（保持 HTMODE）—— 避免无 phy 选项的 radio 被误判回落
 	vtype="\$(uci -q get wireless.\$dev.type 2>/dev/null)"
-	ht="\$HTMODE"
-	fallback="\$FALLBACK"
-	if [ "\$vtype" = "mtwifi" ]; then
-		ht="\$HTMODE_EHT"
-		fallback="\$FALLBACK_EHT"
-	fi
 	phy="\$(uci -q get wireless.\$dev.phy 2>/dev/null)"
-	if [ -n "\$phy" ] && ! support_160 "\$phy"; then
-		ht="\$fallback"
-		log "\$dev：未检测到 160MHz 能力，回落为 \$ht"
+
+	# 判定频段：新版 band='2g'/'5g'，旧版 hwmode='11g'/'11a'
+	is5g=0; is2g=0
+	[ "\$band" = "5g" ] && is5g=1
+	[ "\$band" = "2g" ] && is2g=1
+	[ -z "\$band" ] && [ "\$hwmode" = "11a" ] && is5g=1
+	[ -z "\$band" ] && [ "\$hwmode" = "11g" ] && is2g=1
+
+	# 两个频段都要：国家码 + 信道自动
+	ht=""
+	if [ "\$is5g" = "1" ]; then
+		ht="\$HTMODE_5G"; fallback="\$FALLBACK_5G"
+		if [ "\$vtype" = "mtwifi" ]; then ht="\$HTMODE_5G_EHT"; fallback="\$FALLBACK_5G_EHT"; fi
+		if [ -n "\$phy" ] && ! support_160 "\$phy"; then
+			ht="\$fallback"; log "\$dev：未检测到 160MHz 能力，回落为 \$ht"
+		fi
+	elif [ "\$is2g" = "1" ]; then
+		ht="\$HTMODE_2G"
+		[ "\$vtype" = "mtwifi" ] && ht="\$HTMODE_2G_EHT"
+	else
+		log "\$dev：频段未识别（band=\$band hwmode=\$hwmode），只设信道自动"
 	fi
 
 	uci -q set wireless.\$dev.country="\$COUNTRY"
 	uci -q set wireless.\$dev.country_ie='1'
 	uci -q set wireless.\$dev.channel="\$CHANNEL"
-	uci -q set wireless.\$dev.htmode="\$ht"
-
-	log "\$dev：country=\$COUNTRY channel=\$CHANNEL htmode=\$ht"
+	[ -n "\$ht" ] && uci -q set wireless.\$dev.htmode="\$ht"
+	log "\$dev：country=\$COUNTRY channel=\$CHANNEL htmode=\${ht:-保持原值}"
 	changed=1
 done
 
 if [ "\$changed" = "1" ]; then
 	uci -q commit wireless
-	# 重载而非重启：避免首启期间无线中断后不可恢复
 	command -v wifi >/dev/null 2>&1 && wifi reload >/dev/null 2>&1 || true
-	log "已提交 wireless 配置"
+	log "已提交 wireless：全部射频 channel=auto；2.4G 20/40MHz 共存，5G 160/80MHz"
 else
-	log "未找到 5G radio，未做任何修改"
+	log "未找到任何 wifi-device，未做修改"
 fi
-
 exit 0
 UCEOF
 chmod +x files/etc/uci-defaults/96-wifi-5g-cn
-echo "✅ uci-defaults 5G WiFi 脚本已写入（country=$WIFI_5G_COUNTRY channel=$WIFI_5G_CHANNEL htmode=$WIFI_5G_HTMODE）"
+echo "✅ uci-defaults 全频段 WiFi 脚本已写入（channel=auto / 2.4G 20-40MHz 共存 / 5G 160-80MHz）"
 
 # ---- 4c. 确保 hostapd 支持 160MHz / 11ax ----
 # wpad-openssl 是完整版；wpad-basic / hostapd-basic 精简版 160MHz 可能不生效。

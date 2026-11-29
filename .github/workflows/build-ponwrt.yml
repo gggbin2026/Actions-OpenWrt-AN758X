@@ -1055,6 +1055,45 @@ jobs:
                 echo "::warning::99-zzz-services-boot 未强制 listen='4022'，升级保留配置时旧端口可能残留"
               fi
               echo "✅ rtp2httpd 出厂默认启用（:4022 唯一监听，节目源需用户填 upstream_interface）"
+
+              # ---------------------------------------------------------
+              # ★ v21 汇总核查（2026-11-29，全部非阻断：缺了只提示，不 exit 1）
+              #   IPv6 全关 / 顺序分配 IP / 双频无线 / rtp2httpd 唯一 4022 /
+              #   文件传输插件 / Vantage 仪表盘主题补丁。
+              # ---------------------------------------------------------
+              V21_WARN=""
+              D=files/etc/uci-defaults/99-z-custom-defaults
+              for kw in "dhcp_default_duid" "ula_prefix" "ip6assign" "delegate" "sequential_ip" "filter_aaaa"; do
+                grep -qF "$kw" "$D" 2>/dev/null || V21_WARN="$V21_WARN defaults:$kw"
+              done
+              W=files/etc/uci-defaults/96-wifi-5g-cn
+              for kw in "CHANNEL='auto'" "HTMODE_2G" "HTMODE_2G_EHT" "is2g"; do
+                grep -qF "$kw" "$W" 2>/dev/null || V21_WARN="$V21_WARN wifi:$kw"
+              done
+              # 4022 唯一：出厂配置里不能出现第二个 listen 值或遗留 port
+              N=$(grep -c "^[[:space:]]*list listen " files/etc/config/rtp2httpd 2>/dev/null)
+              [ "$N" = "1" ] || V21_WARN="$V21_WARN rtp2httpd:listen数=$N"
+              # option port 是遗留 HTTP 监听，禁止；
+              # fcc_listen_port_range 是 FCC 客户端 socket 的本地 UDP 端口池，
+              # 不是 HTTP 监听，v22 起必须保留（FCC 快速换台 / NAT 端口转发）。
+              grep -qE "^[[:space:]]*option port" files/etc/config/rtp2httpd 2>/dev/null \
+                && V21_WARN="$V21_WARN rtp2httpd:遗留 option port"
+              grep -qE "^[[:space:]]*option fcc_listen_port_range '40000-40100'" files/etc/config/rtp2httpd 2>/dev/null \
+                || V21_WARN="$V21_WARN rtp2httpd:缺 FCC UDP 端口池"
+              grep -qF "delete rtp2httpd.@rtp2httpd[0].fcc_listen_port_range" files/etc/uci-defaults/99-zzz-services-boot 2>/dev/null \
+                && V21_WARN="$V21_WARN boot:误删 FCC 端口池"
+              for f in files/usr/lib/lua/luci/controller/admin/filetransfer.lua \
+                       files/usr/lib/lua/luci/view/filetransfer/index.htm \
+                       files/etc/config/filetransfer files/etc/uci-defaults/99-zz-filetransfer; do
+                [ -f "$f" ] || V21_WARN="$V21_WARN 缺:$f"
+              done
+              grep -qF 'VT_ARGON_FIX_V1' "$GITHUB_WORKSPACE/diy-part1.sh" 2>/dev/null \
+                || V21_WARN="$V21_WARN vantage:未注入主题补丁"
+              if [ -n "$V21_WARN" ]; then
+                echo "::warning::v22 核查有缺项:$V21_WARN（仅提示，不阻断编译）"
+              else
+                echo "✅ v22 齐备：IPv6 全关 + 顺序分配 IP / 双频信道 auto + 2.4G 20-40MHz / HTTP 仅 4022 + FCC UDP 40000-40100 / 文件传输 / 仪表盘补丁"
+              fi
             fi
           fi
           for S in files/etc/uci-defaults/99-zz-dhcp-snooping                    files/etc/uci-defaults/99-zz-igmp-snooping; do

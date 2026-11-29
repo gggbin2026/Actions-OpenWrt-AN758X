@@ -248,3 +248,83 @@ echo
 echo "  仍需手动配置：PassWall（订阅→选节点→勾启用）、花生壳 DDNS（Oray 账号）、"
 echo "                igmpproxy/omcproxy（组播上游二选一）、rtp2httpd 节目源（upstream_interface）"
 echo "  USB 打印 p910nd 已默认启用，插上打印机即用 :9100"
+
+# =====================================================================
+# ★ v21 段（2026-11-29）：IPv6 全关 / 顺序分配 IP / 双频无线 /
+#   rtp2httpd 仅 4022 / Vantage 仪表盘主题补丁 / 文件传输目录
+# =====================================================================
+echo "---- v21: IPv6 全关 + 顺序分配 IP ----"
+uci -q delete network.globals.dhcp_default_duid 2>/dev/null
+uci -q delete network.globals.ula_prefix 2>/dev/null
+uci -q delete network.wan6 2>/dev/null
+uci -q delete network.wan_6 2>/dev/null
+for s in $(uci -q show network 2>/dev/null | sed -n "s/^network\.\([A-Za-z0-9_-]*\)\.proto='dhcpv6'$/\1/p"); do
+  uci -q delete "network.$s" 2>/dev/null
+done
+for s in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\([A-Za-z0-9_-]*\)=interface$/\1/p'); do
+  [ "$s" = "loopback" ] && continue
+  for k in ip6assign ip6class ip6hint ip6prefix ip6ifaceid; do uci -q delete "network.$s.$k" 2>/dev/null; done
+  uci -q set "network.$s.ipv6=0"; uci -q set "network.$s.delegate=0"
+done
+for k in ra_management ra_default ra_flags ra_slaac ra_offlink ndproxy_slave ndproxy_routing; do
+  uci -q delete "dhcp.lan.$k" 2>/dev/null
+done
+uci -q set dhcp.lan.ra='disabled'; uci -q set dhcp.lan.dhcpv6='disabled'; uci -q set dhcp.lan.ndp='disabled'
+uci -q set dhcp.@dnsmasq[0].sequential_ip='1'
+uci -q set dhcp.@dnsmasq[0].filter_aaaa='1'
+uci -q commit network; uci -q commit dhcp
+[ -x /etc/init.d/odhcpd ] && { /etc/init.d/odhcpd disable; /etc/init.d/odhcpd stop; } 2>/dev/null
+echo "  uci get network.globals.dhcp_default_duid → $(uci -q get network.globals.dhcp_default_duid 2>/dev/null || echo 已删)"
+echo "  sequential_ip → $(uci -q get dhcp.@dnsmasq[0].sequential_ip)"
+
+echo "---- v21: 双频无线信道 auto / 2.4G 20-40MHz ----"
+[ -x /etc/init.d/wifi ] && wifi reload 2>/dev/null
+sh /rom/etc/uci-defaults/96-wifi-5g-cn 2>/dev/null || sh /etc/uci-defaults/96-wifi-5g-cn 2>/dev/null || echo "  （首启脚本已自删，可直接 uci set wireless.<radio>.channel=auto）"
+uci -q show wireless | grep -E 'channel=|htmode=' | head -12
+
+echo "---- v21: rtp2httpd 只留 4022 ----"
+uci -q delete rtp2httpd.@rtp2httpd[0].listen 2>/dev/null
+uci -q add_list rtp2httpd.@rtp2httpd[0].listen='4022'
+uci -q delete rtp2httpd.@rtp2httpd[0].port 2>/dev/null
+# FCC UDP 端口池：为空补默认、非法才规范化，合法值（用户自定义）保留
+FCCR="$(uci -q get rtp2httpd.@rtp2httpd[0].fcc_listen_port_range 2>/dev/null)"
+if [ -z "$FCCR" ]; then
+  uci -q set rtp2httpd.@rtp2httpd[0].fcc_listen_port_range='40000-40100'
+elif ! echo "$FCCR" | grep -qE '^[0-9]+-[0-9]+$'; then
+  uci -q set rtp2httpd.@rtp2httpd[0].fcc_listen_port_range='40000-40100'
+  echo "  FCC 端口范围 '$FCCR' 非法 → 40000-40100"
+fi
+uci -q set rtp2httpd.@rtp2httpd[0].disabled='0'
+uci -q commit rtp2httpd && /etc/init.d/rtp2httpd restart 2>/dev/null
+echo "  HTTP listen → $(uci -q get rtp2httpd.@rtp2httpd[0].listen)"
+echo "  FCC UDP 池 → $(uci -q get rtp2httpd.@rtp2httpd[0].fcc_listen_port_range)"
+
+echo "---- v21: Vantage 仪表盘 ARGON 主题补丁 ----"
+VC=/www/luci-static/resources/vantage/app.css
+if [ -f "$VC" ] && ! grep -qF 'VT_ARGON_FIX_V1' "$VC"; then
+  cat >> "$VC" <<'VCSS'
+
+/* VT_ARGON_FIX_V1：标题条/文字裁切/卡片溢出（现机注入） */
+.vt-app.vt-app :is(h1,h2,h3,h4,h5,h6,legend,fieldset) {
+  background: transparent; background-image: none; box-shadow: none;
+  text-shadow: none; border: 0; border-radius: 0; color: inherit;
+  height: auto; min-height: 0; max-height: none; line-height: 1.25;
+  margin: 0; padding: 0; text-indent: 0; white-space: normal; overflow: visible; float: none;
+}
+.vt-app.vt-app .vt-body { max-width: 100%; overflow-x: clip; }
+.vt-app.vt-app :is(.vt-tile,.vt-chip,.vt-ov,.vt-head-text) { min-width: 0; max-width: 100%; }
+#maincontent:has(#vt-app) > :is(h1,h2,h3) {
+  background: transparent; background-image: none; box-shadow: none;
+  height: auto; min-height: 0; line-height: 1.3; overflow: visible; border-bottom: 0;
+}
+VCSS
+  echo "  ✅ 已注入，Ctrl+F5 刷新仪表盘"
+else
+  echo "  ℹ 已是最新或文件不存在"
+fi
+
+echo "---- v21: 文件传输目录 ----"
+mkdir -p /www/upload && chmod 0755 /www/upload
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null
+[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd restart >/dev/null 2>&1
+echo "  ✅ LuCI：系统 → 文件传输（上传目标 /www 或 /www/upload）"
