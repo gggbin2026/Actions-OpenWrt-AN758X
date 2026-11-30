@@ -359,3 +359,36 @@ v24 的 `custom/vantage/` 三件套随仪表盘 app 一起撤销。详见 `custo
 仓库另加 `99-zz-theme-fallback`，在「保留配置」导致旧 ARGON 路径残留时自动
 切到 Vantage / Bootstrap。跨版本 sysupgrade **不要勾「保留配置」**；万一后台
 进不去，SSH 跑 `sh 主题_现机切换.sh bootstrap` 即可回退。
+
+
+## v26：一个下载页 + 完整时间格式 + 双机一致
+
+**完整时间格式**：`files/etc/uci-defaults/99-z-custom-defaults` 的 NTP 段后默认写
+`clock_timestyle=1`（LuCI「系统 → 系统」的「完整时区名/完整时间」复选框勾上）+
+`clock_hourcycle=h23`（24 小时制）。键名按官方 LuCI master 的
+`view/system/system.js` 第 153/155 行核对，不是猜的；首启只跑一次，不覆盖手工修改。
+
+**一个下载界面**：`profile=both` 时 build 的两个 matrix job 只编译 + 上传 artifact，
+新增 `publish` job 把它们汇总成**唯一一个 Release**：
+
+```
+HG5585F-CT_sysupgrade_<TS>.itb          烽火 · 直接升级（LuCI 备份/升级）
+HG5585F-CT_uboot-recovery_<TS>.itb      烽火 · UBOOT 刷机（U-Boot web / 救砖）
+XG-040G-MD_sysupgrade_<TS>.itb          Nokia · 直接升级
+XG-040G-MD_uboot-recovery_<TS>.itb      Nokia · UBOOT 刷机
+```
+
+底座每个机型只产 `squashfs-sysupgrade` 与 `initramfs-recovery` 两个 FIT image，
+后者就是 U-Boot 恢复用的那个；发布时只重命名，镜像内容不变，均为裸 `.itb` 无压缩包。
+单机型编译也走同一个 publish job（下载到几个发几个）。
+
+**日志就好弄了**：下载页正文只由 `scripts/gen-release-notes.py` 一个文件生成，
+从每个机型随 artifact 带来的最终 `firmware.config` 实读插件清单，取交集作「公共插件」、
+差集作「机型差异」。改文案只改这一处；`RELEASES.md` 每次一行；旧 Release 清理单次执行，
+不再有两台 job 并发写同一文件的 409 和错峰 sleep。
+
+**插件和设置基本一致**：`Validate configuration` 新增硬校验，**只比 LuCI 层插件**
+（`luci-app-` / `luci-theme-` / `luci-mod-` / `luci-i18n-`），只允许
+`luci-app-gecoosac` + `luci-i18n-gecoosac-zh-cn`（集客 AC，用户明确只给 040G-MD）
+两个包不同，多一个直接早退。kmod / 无线驱动 / PHY 固件是两台板级硬件差异，
+不参与校验，但在下载页「仅机型差异」表里如实列全。

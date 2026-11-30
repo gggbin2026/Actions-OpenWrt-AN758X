@@ -33,13 +33,15 @@ env:
   FW_DESC_SUFFIX: ''               # 留空 = "· qwe · <构建时间>"；填了则完全自定义
   # 固件 Release 策略：GitHub Release 本身没有过期时间（长期有效），
   # 为控制仓库体积，只保留最近 5 次成功发布的固件 Release，更早的自动删除。
+  # ★ v26：一次发布 = 一个下载页（含两台），5 次即 5 个下载页、20 个 .itb。
   # 只清理 fw- 前缀；cache-backup（工具链缓存）与旧版滚动 Release 一律不动。
   KEEP_FW_RELEASES: '5'
-  # 刷机镜像（squashfs-sysupgrade）+ 救砖镜像（initramfs-recovery）**两个都传**。
-  # 2026-11-24 用户要求：不要压缩包、下载页直接放两个裸 .itb 普通文件。
-  # 此项保留仅为兼容旧配置；发布步骤不再按它过滤，恒传两个。
+  # 刷机镜像（squashfs-sysupgrade）+ UBOOT 刷机镜像（initramfs-recovery）**两个都传**。
+  # ★ v26：profile=both 时两台固件合到**一个下载页**，共 4 个裸 .itb：
+  #   每机型各一个「直接升级」+ 一个「UBOOT 刷机」，无压缩包、不用解压。
+  #   由 publish job 统一重命名发布；此项保留仅为兼容旧配置。
   UPLOAD_RECOVERY: 'true'
-  RELEASE_LOG_FILE: RELEASES.md      # 每次发布自动往仓库这个文件追加一行记录
+  RELEASE_LOG_FILE: RELEASES.md      # 每次发布（含两台）追加一行记录
   CLEAN_WORKFLOW_RUNS: 'false'       # 默认不删 workflow run 日志，方便倒查
   # 固件文件名插入构建时间戳。下划线无冒号：upload-artifact 拒绝 `: " < > | * ?`。
   # 改名后同名覆盖失效，旧资产会累积在同一个 Release，需手动清理。
@@ -1339,6 +1341,34 @@ jobs:
         run: |
           cd "$BUILD_ROOT/openwrt"
 
+          # ---------------------------------------------------------------
+          # ★ v26「插件和设置基本一致」：只比 LuCI 层插件
+          #   （luci-app-/luci-theme-/luci-mod-/luci-i18n-）。
+          #   kmod / 无线驱动 / PHY 固件是两台板级硬件不同决定的，不参与
+          #   一致性校验，但在统一下载页「仅机型差异」表里如实列全。
+          #   LuCI 层唯一允许的差异是集客 AC（用户明确只给 040G-MD）：
+          #     luci-app-gecoosac + luci-i18n-gecoosac-zh-cn
+          #   comm -3 输出「仅在一边的符号」；此校验每台 job 各跑一次。
+          # ---------------------------------------------------------------
+          A="$GITHUB_WORKSPACE/configs/fiberhome_hg5585f-ct.config"
+          B="$GITHUB_WORKSPACE/configs/nokia_xg-040g-md-ubi.config"
+          if [ -f "$A" ] && [ -f "$B" ]; then
+            TA="$(mktemp)"; TB="$(mktemp)"
+            grep -E '^CONFIG_PACKAGE_(luci-(app|theme|mod|i18n)-[A-Za-z0-9_.+-]+)=y' "$A" \
+              | sed -E 's/^CONFIG_PACKAGE_([^=]+)=y.*/\1/' | sort -u > "$TA"
+            grep -E '^CONFIG_PACKAGE_(luci-(app|theme|mod|i18n)-[A-Za-z0-9_.+-]+)=y' "$B" \
+              | sed -E 's/^CONFIG_PACKAGE_([^=]+)=y.*/\1/' | sort -u > "$TB"
+            DRIFT="$(comm -3 "$TA" "$TB" | sed 's/^[[:space:]]*//' \
+              | grep -v -E '^luci-(app|i18n)-gecoosac(-zh-cn)?$' || true)"
+            rm -f "$TA" "$TB"
+            if [ -n "$DRIFT" ]; then
+              echo "::error::两份 configs 的 LuCI 插件出现非机型专属差异：$DRIFT"
+              echo "  只允许 luci-app-gecoosac / luci-i18n-gecoosac-zh-cn（040G-MD 集客 AC）"
+              exit 1
+            fi
+            echo "✅ 双机 LuCI 插件一致：仅集客 AC 两个包属 040G-MD 专属；硬件 kmod 差异不参与校验"
+          fi
+
           # ⚠ 不要 `make defconfig 2>&1 | tail -5`：退出码取的是 tail 的 0，失败被吞，
           # 后面就会拿半展开的 .config 报「检查 feeds 是否完整」，方向全错。
           S="$GITHUB_WORKSPACE/scripts/defconfig.sh"
@@ -2308,6 +2338,12 @@ jobs:
         run: |
           cd "$BUILD_ROOT"/openwrt/bin/targets/*/*
           rm -rf packages
+          # ★ v26：把「最终 .config」和源码提交随固件 artifact 带上。
+          #   publish job 没有 openwrt 源码树，统一下载页要实读配置生成
+          #   插件清单，只能从这里拿；不进 Release，只在 Artifact 里。
+          cp -f "$BUILD_ROOT/openwrt/.config" "$PWD/firmware.config" 2>/dev/null \
+            || echo "::warning::复制最终 .config 失败，统一说明会回退读 configs/"
+          (cd "$BUILD_ROOT/openwrt" && git rev-parse --short HEAD) > "$PWD/source-commit.txt" 2>/dev/null || true
           echo "FIRMWARE=$PWD" >> "$GITHUB_ENV"
           echo "status=success" >> "$GITHUB_OUTPUT"
 
@@ -2458,232 +2494,6 @@ jobs:
           rm -f sha256sums
           sha256sum "${RELEASE_FILES[@]}" > sha256sums
           echo "status=success" >> "$GITHUB_OUTPUT"
-      - name: Generate release tag and notes
-        id: tag
-        if: env.UPLOAD_RELEASE == 'true' && steps.compile.outputs.status == 'success'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # 没产出固件就别发空 Release
-          if [ -z "$FIRMWARE" ] || [ -z "$(ls -A "$FIRMWARE" 2>/dev/null)" ]; then
-            echo "::warning::固件目录为空，跳过 Release"
-            exit 0
-          fi
-
-          # ---------- 按时间生成独立 tag（Asia/Shanghai，精确到秒） ----------
-          # 同一秒重跑 / Re-run jobs 用 -r<run>a<attempt> 保证不撞名。
-          STAMP="$(date '+%Y%m%d-%H%M%S')"
-          RELEASE_TAG="fw-${PROFILE}-${STAMP}-r${GITHUB_RUN_ID}a${GITHUB_RUN_ATTEMPT}"
-          RELEASE_TAG=$(printf '%s' "$RELEASE_TAG" | sed 's/[^a-zA-Z0-9._-]/-/g')
-          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "release_stamp=${STAMP}" >> "$GITHUB_OUTPUT"
-
-          if [ -n "${FW_TS:-}" ]; then
-            BUILD_TIME=$(printf '%s' "$FW_TS" | sed -E \
-              's/^([0-9]{4})([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})$/\1-\2-\3 \4:\5 (Shanghai)/')
-          else
-            BUILD_TIME="$(date '+%Y-%m-%d %H:%M:%S') (Shanghai)"
-          fi
-          echo "build_time=${BUILD_TIME}" >> "$GITHUB_OUTPUT"
-          echo "release_title=${PROFILE} · ${BUILD_TIME}" >> "$GITHUB_OUTPUT"
-
-          # ---------- 机型中文名（给下载的人看） ----------
-          case "$PROFILE" in
-            fiberhome_hg5585f-ct)     DEV_CN="烽火 HG5585F-CT 电信版（XG-PON 网关，MT7916D WiFi）" ;;
-            fiberhome_hg5585f-cu)     DEV_CN="烽火 HG5585F-CU 联通版（XG-PON 网关，MT7916D WiFi）" ;;
-            fiberhome_hg5382a)        DEV_CN="烽火 HG5382A" ;;
-            nokia_xg-040g-md-ubi)     DEV_CN="Nokia XG-040G-MD（UBI，双 USB，无 WiFi）" ;;
-            nokia_xg-040g-tf-ubi)     DEV_CN="Nokia XG-040G-TF（UBI）" ;;
-            nokia_xg-040g-mf)         DEV_CN="Nokia XG-040G-MF（AN7583）" ;;
-            nokia_xg-040g-mf-ubi)     DEV_CN="Nokia XG-040G-MF（UBI，AN7583）" ;;
-            gemtek_xg2010g)           DEV_CN="Gemtek XG2010G" ;;
-            unionman_ung00a)          DEV_CN="Unionman UNG00A" ;;
-            znxt_zn504xg-d)           DEV_CN="兆能 ZNXT ZN504XG-D" ;;
-            znxt_zn515xg-d)           DEV_CN="兆能 ZNXT ZN515XG-D" ;;
-            h3c_hm2004-du)            DEV_CN="H3C HM2004-DU（FTTR，需私有仓库凭证）" ;;
-            *)                        DEV_CN="$PROFILE" ;;
-          esac
-          echo "dev_cn=${DEV_CN}" >> "$GITHUB_OUTPUT"
-
-          # ---------- 主固件名 ----------
-          # 下载页两个裸 .itb 并列；这里取刷机用的那个做「主固件」展示
-          MAIN_FW="$(cd "$FIRMWARE" && ls -1 *squashfs-sysupgrade*.itb 2>/dev/null | head -1)"
-          [ -z "$MAIN_FW" ] && MAIN_FW="$(cd "$FIRMWARE" && ls -1 *.itb 2>/dev/null | head -1)"
-          [ -z "$MAIN_FW" ] && MAIN_FW="$(cd "$FIRMWARE" && ls -1 | head -1)"
-          RECOVERY_FW="$(cd "$FIRMWARE" && ls -1 *initramfs*recovery*.itb 2>/dev/null | head -1)"
-          echo "main_fw=${MAIN_FW}" >> "$GITHUB_OUTPUT"
-
-          SRC_COMMIT="$(cd "$BUILD_ROOT"/openwrt && git rev-parse --short HEAD)"
-
-          # =========================================================
-          # Release 说明（2026-11-23 精简版）
-          #   用户要求：下载页只要「路由器名字 / 插件信息 / 账户密码 IP 配置」
-          #   等信息。原来的 8 节长文、10 条刷机必读、15 项配置表、
-          #   全文件 SHA256 表、保留策略长段全部收掉。
-          #   「内置插件」由 scripts/gen-release-notes.py 从 .config 实读追加。
-          # =========================================================
-          {
-            echo "# ${DEV_CN} · ${BUILD_TIME}"
-            echo ""
-            echo "> 固件文件名末段 \`YYYYMMDD-HHMM\` 即编译日期（上海时间）；Release tag 与下表「编译时间」同义。"
-            echo ""
-            echo "| 项目 | 内容 |"
-            echo "|------|------|"
-            echo "| 适用光猫 | **${DEV_CN}** |"
-            echo "| 机型 profile | \`${PROFILE}\` |"
-            echo "| SoC | \`${SOC}\` |"
-            echo "| 固件文件 | \`${MAIN_FW}\` |"
-            echo "| 编译时间 | ${BUILD_TIME} |"
-            echo "| 源码 | ${REPO_URL} @ \`${REPO_BRANCH}\` (\`${SRC_COMMIT}\`) |"
-            echo "| 内核 / 包管理 | Linux 6.18 / apk（全量签名） |"
-            echo ""
-            echo "## 出厂默认"
-            echo ""
-            echo "| 项 | 值 |"
-            echo "|----|----|"
-            echo "| 管理地址 | \`http://192.168.1.1\` |"
-            echo "| 账号 / 密码 | \`root\` / \`admin\` |"
-            echo "| 时区 | Asia/Shanghai（UTC+8） |"
-            echo "| IPv6 | 关闭 |"
-            echo "| 内网 NTP | \`192.168.1.1:123\`，DHCP option 42 下发 |"
-            echo "| 上网时间控制 Plus | 已启用（nftables 后端，空规则＝不限制）；在「客户端规则」里加 MAC + 模板才生效 |"
-            echo "| PassWall | **已装但未自动启用**（固件不预置节点，不是故障） |"
-            echo "| 启用三步 | ① 节点订阅 → 填订阅 URL 并「更新」；② 节点列表 → 选一个节点（可先测延迟）；③ 基本设置 → 勾「启用」→ 保存并应用。开机自启另有 60 秒延时，手动启用等 10~30 秒刷新 |"
-            echo "| 状态说明 | 首页 TCP / UDP / DNS「未运行」= 未配节点时的正常状态；HAPROXY「N/A」= 负载均衡未开；「GitHub 连接失败」是浏览器直连测试，不是插件状态 |"
-            echo "| 服务自启 | \`cron\`（上网时间控制每分钟重算 + 定时任务）、\`sysntpd\`（UDP 123）、\`rtp2httpd\`（:4022）、Homebox（:3300）、p910nd USB 打印（:9100）、上网时间控制 Plus 均默认自启 |"
-            echo "| 需手动启用 | PassWall（填订阅→选节点→勾启用）、花生壳 DDNS（填 Oray 账号/域名）、igmpproxy/omcproxy（组播上游二选一）、rtp2httpd 节目源（填 upstream_interface） |"
-            echo "| DNS | PassWall 独占（chinadns-ng 分流）；SmartDNS 已移除 |"
-            echo "| 系统 DNS 服务 | **仅 \`dnsmasq\`**：只发 DHCP + 缓存，不配任何上游。**不是 DNS 插件**，删了 LAN 拿不到 IP、PassWall 也起不来 |"
-            echo "| 主题 / 语言 | **Vantage**（唯一界面主题，自带明暗模式 / Ctrl+K；Bootstrap 保留作 fallback）/ 简体中文 |"
-            echo "| DHCP Snooping | **已启用**：br-lan 桥层（含有线 LAN 与 WiFi）丢弃私设 DHCP 的 OFFER/ACK，本机 dnsmasq 不受影响 |"
-            echo "| Homebox 内网测速 | **默认自启** \`http://192.168.1.1:3300\`（LuCI「服务 → Homebox」） |"
-            echo ""
-            echo "> 跨版本 sysupgrade **不要勾「保留配置」**，否则旧配置会盖掉以上默认。"
-            echo "> 若 LuCI「服务」里仍出现 **SmartDNS** 条目，那是旧固件的配置/LuCI 缓存残留"
-            echo "> （不是本固件编入的插件）：不保留配置重刷，或 SSH 执行："
-            echo "> \`rm -f /etc/config/smartdns /etc/init.d/smartdns /etc/rc.d/*smartdns* /tmp/luci-indexcache*; /etc/init.d/rpcd restart\`"
-            echo ""
-            echo "## 下载与校验"
-            echo ""
-            echo "| 文件 | 用途 |"
-            echo "|------|------|"
-            echo "| \`${MAIN_FW}\` | **刷机固件**：LuCI「系统 → 备份/升级」直接刷 |"
-            if [ -n "${RECOVERY_FW:-}" ]; then
-              echo "| \`${RECOVERY_FW}\` | **救砖固件**：initramfs-recovery，U-Boot / 恢复用 |"
-            fi
-            echo ""
-            echo "两个都是**裸 \`.itb\` 普通文件，没有压缩包、不用解压**；SHA256 见同页 \`sha256sums\` 附件。"
-            echo ""
-            echo "刷完 LuCI「服务 → Homebox」应显示运行中；浏览器开 \`http://192.168.1.1:3300\` 测内网吞吐。"
-            echo "DHCP Snooping 默认生效、无需配置；核对：\`nft list table bridge rogue_dhcp\`、\`nft list table inet multicast_allow\`、\`nft list table inet miaplus\`。"
-            echo "跨版本 sysupgrade 不要勾「保留配置」；buildinfo / manifest / profiles.json 仍在本次 run 的 Artifact 里。"
-            echo ""
-          } > release.txt
-
-          # ---------- 从最终 .config 实读：配置摘要 + 内置插件清单 ----------
-          # 逻辑放在 scripts/gen-release-notes.py，避免在 YAML 块标量里嵌
-          # 带缩进的 Python（heredoc 会把缩进一起喂给解释器，必报 IndentationError）。
-          BUILD_ROOT="$BUILD_ROOT" PROFILE="$PROFILE" RELEASE_TXT="$PWD/release.txt" \
-          DEV_CN="$DEV_CN" RELEASE_TAG="$RELEASE_TAG" \
-          KEEP_FW_RELEASES="$KEEP_FW_RELEASES" \
-          python3 "$GITHUB_WORKSPACE/scripts/gen-release-notes.py"
-          echo "status=success" >> "$GITHUB_OUTPUT"
-          echo "release_tag=${RELEASE_TAG}  title=${PROFILE} · ${BUILD_TIME}"
-
-      - name: Upload firmware to release
-        uses: softprops/action-gh-release@v2
-        if: steps.tag.outputs.status == 'success'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ steps.tag.outputs.release_tag }}
-          name: "${{ steps.tag.outputs.dev_cn }} · ${{ steps.tag.outputs.build_time }}"
-          body_path: release.txt
-          make_latest: true
-          # 不同机型产物后缀不同，缺哪种都别让这一步失败
-          fail_on_unmatched_files: false
-          # 下载页只放 **两个裸 .itb**（刷机 + 救砖）+ 校验和。
-          # 2026-11-24：不再压缩、不再只出 1 个；无 *.zst / *.gz / *.tar.*。
-          # 用与 Prepare firmware files 完全一致的两个 pattern，不用 *.itb：
-          # 万一 target 以后多产出一个别的 .itb，下载页也不会变成 3 个、
-          # 且不会出现「传了但 sha256sums 里没有」的条目。
-          # buildinfo / manifest / profiles.json 仍只留在 Artifact。
-          files: |
-            ${{ env.FIRMWARE }}/*squashfs-sysupgrade*.itb
-            ${{ env.FIRMWARE }}/*initramfs*recovery*.itb
-            ${{ env.FIRMWARE }}/sha256sums
-
-      - name: Append to repository release log
-        # 往仓库 RELEASES.md 追加一行；push/API 写文件不触发本 workflow
-        # （on 只有 workflow_dispatch / repository_dispatch）。
-        # 并发写同一文件可能撞车，失败只警告，不影响固件发布。
-        continue-on-error: true
-        if: steps.tag.outputs.status == 'success' && env.UPLOAD_RELEASE == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LOG_FILE: ${{ env.RELEASE_LOG_FILE }}
-        run: |
-          REPO="$GITHUB_REPOSITORY"
-          TAG='${{ steps.tag.outputs.release_tag }}'
-          STAMP='${{ steps.tag.outputs.release_stamp }}'
-          DEV='${{ steps.tag.outputs.dev_cn }}'
-          PROFILE_V='${{ env.PROFILE }}'
-          COMMIT="$(cd "$BUILD_ROOT"/openwrt && git rev-parse --short HEAD)"
-          LINE="| ${STAMP} | ${DEV} | \`${PROFILE_V}\` | [\`${TAG}\`](https://github.com/${REPO}/releases/tag/${TAG}) | \`${COMMIT}\` | 按时间生成 · 保留最近 ${KEEP_FW_RELEASES} 次 |"
-
-          BRANCH="${GITHUB_REF_NAME:-main}"
-          API="repos/${REPO}/contents/${LOG_FILE}"
-
-          # profile=both 时两台并行发布，会同时写 RELEASES.md；
-          # Contents API 用 sha 做乐观锁，后写的那个会 409。
-          # 每轮重读文件内容再拼，失败最多重试 5 次，两台都能写进去。
-          OK=0
-          for TRY in 1 2 3 4 5; do
-            META="$(gh api "${API}?ref=${BRANCH}" 2>/dev/null || true)"
-            SHA="$(printf '%s' "$META" | jq -r '.sha // empty' 2>/dev/null || true)"
-            OLD="$(printf '%s' "$META" | jq -r '.content // empty' 2>/dev/null | base64 -d 2>/dev/null || true)"
-            if [ -z "$OLD" ]; then
-              # 用 printf 拼接：避免 YAML 块标量里出现 0 缩进的 '>' 行被误解析
-              OLD="$(printf '%s\n' \
-                '# 固件发布记录' \
-                '' \
-                '> 本文件由 Build PonWrt 每次成功发布后自动追加一行，可长期倒查。' \
-                '> 完整规则、机型对照、配置与插件清单见本页「出厂默认」与「内置插件」两段；' \
-                '> 每一次发布的详细说明见对应 Release 页面。' \
-                '' \
-                '| 编译时间（Asia/Shanghai） | 适用光猫 | profile | Release | 源码提交 | 备注 |' \
-                '|---|---|---|---|---|---|')"
-            fi
-            # 幂等：同一个 tag 已经写过就别重复追加
-            if printf '%s' "$OLD" | grep -Fq "${TAG}"; then
-              echo "ℹ 发布记录已存在，跳过重复追加"
-              OK=1
-              break
-            fi
-            NEW="$(printf '%s\n%s\n' "$OLD" "$LINE")"
-            B64="$(printf '%s' "$NEW" | base64 -w0)"
-            if [ -n "$SHA" ]; then
-              if gh api -X PUT "$API" -f message="chore: 记录固件发布 ${TAG}" \
-                   -f content="$B64" -f sha="$SHA" -f branch="$BRANCH" >/dev/null 2>&1; then
-                OK=1
-                break
-              fi
-            else
-              if gh api -X PUT "$API" -f message="chore: 创建固件发布记录 ${TAG}" \
-                   -f content="$B64" -f branch="$BRANCH" >/dev/null 2>&1; then
-                OK=1
-                break
-              fi
-            fi
-            echo "::warning::RELEASES.md 写入冲突（第 ${TRY} 次），重读后重试"
-            sleep $((TRY * 2))
-          done
-          if [ "$OK" = 1 ]; then
-            echo "✅ 已追加发布记录: ${LINE}"
-          else
-            echo "::warning::RELEASES.md 追加失败（固件已发布，不影响下载；下次编译会补）"
-          fi
-
       - name: Delete workflow runs
         # 默认停用：run 日志和 Artifact 是排查编译问题的唯一线索，
         # 长期保留不影响 Release 体积。想启用把 env.CLEAN_WORKFLOW_RUNS 改成 'true'。
@@ -2717,28 +2527,204 @@ jobs:
             echo "ℹ 没有 $CACHE_RELEASE，跳过"
           fi
 
-      - name: Keep latest firmware releases (prune old fw-*)
-        # GitHub Release 无过期时间；为省空间只留最近 5 次固件发布。
-        # 只删 fw- 前缀，cache-backup（工具链缓存）和旧版滚动 Release 一律不动。
-        # 必须 success()：构建失败时删 Release 会让已有下载链接 404。
-        continue-on-error: true
-        if: env.UPLOAD_RELEASE == 'true' && steps.tag.outputs.status == 'success' && success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          KEEP: ${{ env.KEEP_FW_RELEASES }}
-          CURRENT_TAG: ${{ steps.tag.outputs.release_tag }}
+  # ---------------------------------------------------------------
+  # ★ v26「一个下载界面下载两个路由固件」
+  #   build 的两个 matrix job 只负责编译 + 上传 artifact；这里统一下载
+  #   全部 OpenWrt_firmware_*，按机型重命名成「直接升级 / UBOOT 刷机」
+  #   共 4 个裸 .itb，生成一份说明，创建**唯一一个 Release**。
+  #   单机型编译也走这里（下载到几个发几个），行为完全一致。
+  #   说明正文由 scripts/gen-release-notes.py 从两台的最终 .config 实读
+  #   生成 —— 下载页文案只维护这一个文件，不用再分机型写两份日志。
+  # ---------------------------------------------------------------
+  publish:
+    name: 汇总发布 · 一个下载页
+    needs: build
+    if: >-
+      ${{ needs.build.result == 'success'
+          && (github.event.inputs.upload_release || 'true') == 'true'
+          && (github.event.inputs.scope || 'firmware') != 'toolchain-only' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TZ: Asia/Shanghai
+      KEEP: ${{ env.KEEP_FW_RELEASES }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Download all firmware artifacts
+        uses: actions/download-artifact@v5
+        with:
+          pattern: OpenWrt_firmware_*
+          path: ${{ github.workspace }}/fw-in
+          merge-multiple: false
+
+      # 组装：每台两个文件，名字直接写清用途；重算 sha256sums。
+      # 底座每个机型只产两个 FIT image：sysupgrade 走 LuCI 直接升级，
+      # initramfs-recovery 是 U-Boot web / 救砖用的那个，这里不再压缩。
+      - name: Assemble one release (2 devices x 2 images)
+        id: bundle
         run: |
-          # profile=both 时两台并行发布，错峰 12 秒：后跑的能看到先跑的清理结果，
-          # 避免两个 job 同时列到同一批旧 tag、重复删同一个（会打无意义 warning）。
-          case "$PROFILE" in
-            nokia_xg-040g-md-ubi) sleep 12 ;;
-          esac
+          set -e
+          TS="$(date '+%Y%m%d-%H%M')"
+          STAMP="$(date '+%Y%m%d-%H%M%S')"
+          RELEASE_TAG="fw-bundle-${STAMP}-r${GITHUB_RUN_ID}a${GITHUB_RUN_ATTEMPT}"
+          RELEASE_TAG="$(printf '%s' "$RELEASE_TAG" | sed 's/[^a-zA-Z0-9._-]/-/g')"
+          BUILD_TIME="$(date '+%Y-%m-%d %H:%M:%S') (Shanghai)"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "build_time=${BUILD_TIME}" >> "$GITHUB_OUTPUT"
+          echo "release_stamp=${STAMP}" >> "$GITHUB_OUTPUT"
+          echo "fw_ts=${TS}" >> "$GITHUB_OUTPUT"
+
+          rm -rf fw-out && mkdir -p fw-out
+          FOUND=0
+          DEVICES=""
+          for d in fw-in/*/; do
+            [ -d "$d" ] || continue
+            case "$d" in
+              *fiberhome_hg5585f-ct*)
+                P="fiberhome_hg5585f-ct"; SHORT="HG5585F-CT"
+                CN="烽火 HG5585F-CT" ;;
+              *nokia_xg-040g-md-ubi*)
+                P="nokia_xg-040g-md-ubi"; SHORT="XG-040G-MD"
+                CN="Nokia XG-040G-MD" ;;
+              *)
+                echo "::warning::未知 artifact 目录 $(basename "$d")，跳过"
+                continue ;;
+            esac
+            SYS="$(find "$d" -maxdepth 1 -type f -name '*squashfs-sysupgrade*.itb' | head -1)"
+            REC="$(find "$d" -maxdepth 1 -type f -name '*initramfs*recovery*.itb' | head -1)"
+            if [ -z "$SYS" ]; then
+              echo "::error::${P} 没找到 squashfs-sysupgrade.itb，无法发布"
+              exit 1
+            fi
+            cp -f "$SYS" "fw-out/${SHORT}_sysupgrade_${TS}.itb"
+            if [ -n "$REC" ]; then
+              cp -f "$REC" "fw-out/${SHORT}_uboot-recovery_${TS}.itb"
+            else
+              echo "::warning::${P} 没产出 initramfs-recovery.itb，该机型只有直接升级固件"
+            fi
+            [ -f "$d/firmware.config" ]   && cp -f "$d/firmware.config"   "fw-out/${SHORT}.config" || true
+            [ -f "$d/source-commit.txt" ] && cp -f "$d/source-commit.txt" "fw-out/${SHORT}.commit" || true
+            FOUND=$((FOUND + 1))
+            DEVICES="${DEVICES:+$DEVICES / }${CN}"
+            echo "  ✅ ${P}: $(basename "$SYS")${REC:+ + $(basename "$REC")}"
+          done
+          if [ "$FOUND" -eq 0 ]; then
+            echo "::error::没下载到任何 OpenWrt_firmware_* artifact，跳过发布"
+            exit 1
+          fi
+          cd fw-out
+          sha256sum *.itb > sha256sums
+          echo "devices=${DEVICES}" >> "$GITHUB_OUTPUT"
+          # 单机型时也走这个 job（下载到几个发几个），标题别写死「双机」
+          if [ "$FOUND" -ge 2 ]; then
+            echo "release_title=AN7581 双机固件 · ${BUILD_TIME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_title=AN7581 固件 · ${BUILD_TIME}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "  下载页共 $(ls -1 *.itb | wc -l) 个裸 .itb / ${FOUND} 个机型：${DEVICES}"
+          for f in *.itb; do
+            echo "    $f ($(( $(stat -c %s "$f") / 1048576 )) MiB)"
+          done
+          echo "status=success" >> "$GITHUB_OUTPUT"
+
+      - name: Generate unified release notes
+        id: notes
+        if: steps.bundle.outputs.status == 'success'
+        env:
+          FW_OUT: ${{ github.workspace }}/fw-out
+          RELEASE_TXT: ${{ github.workspace }}/release.txt
+          BUILD_TIME: ${{ steps.bundle.outputs.build_time }}
+          RELEASE_TAG: ${{ steps.bundle.outputs.release_tag }}
+          FW_TS: ${{ steps.bundle.outputs.fw_ts }}
+          DEVICES: ${{ steps.bundle.outputs.devices }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/scripts/gen-release-notes.py"
+          echo "---- release.txt 前 12 行 ----"
+          head -12 release.txt
+          echo "status=success" >> "$GITHUB_OUTPUT"
+
+      - name: Upload all images to one release
+        uses: softprops/action-gh-release@v2
+        if: steps.notes.outputs.status == 'success'
+        with:
+          tag_name: ${{ steps.bundle.outputs.release_tag }}
+          name: "${{ steps.bundle.outputs.release_title }}"
+          body_path: release.txt
+          make_latest: true
+          fail_on_unmatched_files: false
+          files: |
+            ${{ github.workspace }}/fw-out/*.itb
+            ${{ github.workspace }}/fw-out/sha256sums
+
+      # 单次写入，不再有两台 job 并发抢 RELEASES.md 的 409
+      - name: Append to repository release log
+        continue-on-error: true
+        if: steps.notes.outputs.status == 'success'
+        env:
+          LOG_FILE: ${{ env.RELEASE_LOG_FILE }}
+        run: |
+          KEEP="${KEEP:-5}"
+          REPO="$GITHUB_REPOSITORY"
+          TAG='${{ steps.bundle.outputs.release_tag }}'
+          STAMP='${{ steps.bundle.outputs.release_stamp }}'
+          DEV='${{ steps.bundle.outputs.devices }}'
+          COMMIT="$(cat fw-out/*.commit 2>/dev/null | head -1)"
+          [ -z "$COMMIT" ] && COMMIT="unknown"
+          PROFILE_V="single"
+          case "$DEV" in *" / "*) PROFILE_V="both" ;; esac
+          LINE="| ${STAMP} | ${DEV} | \`${PROFILE_V}\` | [\`${TAG}\`](https://github.com/${REPO}/releases/tag/${TAG}) | \`${COMMIT}\` | 一个下载页 · 每机型 2 个裸 .itb · 保留最近 ${KEEP} 次 |"
+          BRANCH="${GITHUB_REF_NAME:-main}"
+          API="repos/${REPO}/contents/${LOG_FILE}"
+          META="$(gh api "${API}?ref=${BRANCH}" 2>/dev/null || true)"
+          SHA="$(printf '%s' "$META" | jq -r '.sha // empty' 2>/dev/null || true)"
+          OLD="$(printf '%s' "$META" | jq -r '.content // empty' 2>/dev/null | base64 -d 2>/dev/null || true)"
+          if [ -z "$OLD" ]; then
+            OLD="$(printf '%s\n' \
+              '# 固件发布记录' \
+              '' \
+              '> 本文件由 Build PonWrt 每次成功发布后自动追加一行，可长期倒查。' \
+              '> 每次发布是一个下载页，含两台机器的固件；详细说明见对应 Release。' \
+              '' \
+              '| 编译时间（Asia/Shanghai） | 适用光猫 | profile | Release | 源码提交 | 备注 |' \
+              '|---|---|---|---|---|---|')"
+          fi
+          if printf '%s' "$OLD" | grep -Fq "${TAG}"; then
+            echo "ℹ 发布记录已存在，跳过重复追加"
+            exit 0
+          fi
+          NEW="$(printf '%s\n%s\n' "$OLD" "$LINE")"
+          B64="$(printf '%s' "$NEW" | base64 -w0)"
+          if [ -n "$SHA" ]; then
+            gh api -X PUT "$API" -f message="chore: 记录固件发布 ${TAG}" \
+              -f content="$B64" -f sha="$SHA" -f branch="$BRANCH" >/dev/null \
+              && echo "✅ 已追加发布记录: ${LINE}" \
+              || echo "::warning::RELEASES.md 写入失败（固件已发布，不影响下载）"
+          else
+            gh api -X PUT "$API" -f message="chore: 创建固件发布记录 ${TAG}" \
+              -f content="$B64" -f branch="$BRANCH" >/dev/null \
+              && echo "✅ 已创建发布记录: ${LINE}" \
+              || echo "::warning::RELEASES.md 写入失败（固件已发布，不影响下载）"
+          fi
+
+      # 单次清理：一个 job、一个 CURRENT_TAG，不再需要错峰 sleep
+      - name: Keep latest firmware releases (prune old fw-*)
+        continue-on-error: true
+        if: success()
+        env:
+          CURRENT_TAG: ${{ steps.bundle.outputs.release_tag }}
+        run: |
+          KEEP="${KEEP:-5}"
           echo "保留策略: fw-* Release 只保留最近 ${KEEP} 个（本次 ${CURRENT_TAG} 绝不删）"
           if ! gh release list --repo "$GITHUB_REPOSITORY" --limit 200 \
             --json tagName,createdAt \
             --jq '[.[] | select(.tagName | startswith("fw-"))] | sort_by(.createdAt) | reverse' \
             > /tmp/fw_releases.json 2>/dev/null; then
-            echo "::warning::列 Release 失败（API 限流？），本次跳过清理，下次编译会补上"
+            echo "::warning::列 Release 失败（API 限流？），本次跳过清理"
             exit 0
           fi
           TOTAL="$(jq 'length' /tmp/fw_releases.json 2>/dev/null || echo 0)"
@@ -2751,14 +2737,11 @@ jobs:
           fi
           while IFS= read -r TAG; do
             [ -z "$TAG" ] && continue
-            # 双保险：即使 API 有延迟没列到本次 Release，也绝不删刚发的这个
             [ "$TAG" = "$CURRENT_TAG" ] && { echo "跳过本次 Release: ${TAG}"; continue; }
             echo "--- 删除过期固件 Release: ${TAG}"
             gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null \
-              || echo "::warning::${TAG} Release 删除失败（可能已被手动删除）"
-            # gh release delete 在部分版本会保留远端 tag，显式再删一次，避免残留空 tag
-            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 \
-              || true
+              || echo "::warning::${TAG} 删除失败（可能已被手动删除）"
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 || true
           done < /tmp/fw_prune.txt
           echo "✅ 清理完成，保留最近 ${KEEP} 次固件发布"
 

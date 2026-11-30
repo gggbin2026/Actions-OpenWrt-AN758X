@@ -104,6 +104,26 @@ UCI
 log "NTP: enable_server=1, DHCP option 42, 防火墙放行 UDP 123"
 
 # ---------------------------------------------------------------
+# 4b. ★ v26 用户要求：「加上 Ntp 那，那个完整的时间格式要打上勾」
+#     LuCI「系统 → 系统」时间/时区区的两个开关，已在官方 luci master
+#     源码逐行核对（modules/luci-mod-system/htdocs/luci-static/resources/
+#     view/system/system.js 第 153 / 155 行）：
+#       · clock_timestyle  form.Flag      _("Full TimeZone Name")
+#         勾上（=1）→ formatTime() 用 timeStyle:'full'，显示完整时区名
+#         与完整时间；不勾 → 只显示 GMT+8 这类偏移（timeStyle:'long'）
+#       · clock_hourcycle  form.ListValue  _("Time Format")
+#         值 ''=默认 / 'h12'=12 小时制 / 'h23'=24 小时制
+#     用户说的「完整的时间格式」就是前者那个复选框；顺手把时间格式设成
+#     24 小时制，两者一起才是界面上想要的完整显示。
+#     写在 /etc/config/system 的 config system 段；uci-defaults 首启只跑
+#     一次，之后管理员在界面里手动改不会被覆盖。
+# ---------------------------------------------------------------
+uci -q set system.@system[0].clock_timestyle='1'
+uci -q set system.@system[0].clock_hourcycle='h23'
+uci -q commit system
+log "完整时间格式: clock_timestyle=1（已勾）, clock_hourcycle=h23（24 小时制）"
+
+# ---------------------------------------------------------------
 # 5. ★ IPv6 全关（用户 2026-11-29：凡是涉及 IPv6 的默认都关闭）
 #    编译期 CONFIG_IPV6 / CONFIG_KERNEL_IPV6 已 is not set，
 #    odhcp6c / odhcpd-ipv6only / luci-proto-ipv6 / dnsmasq_full_dhcpv6
