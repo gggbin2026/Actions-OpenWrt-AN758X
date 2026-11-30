@@ -2545,10 +2545,14 @@ jobs:
           && (github.event.inputs.scope || 'firmware') != 'toolchain-only' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # ★ #50 修复：这里**不能**用 env 上下文把顶层的 KEEP_FW_RELEASES 再赋值一遍。
+    #   GitHub 规定 jobs.<id>.env 块内不允许引用 env 上下文（只允许
+    #   github / needs / vars / inputs / secrets / matrix），否则整份 workflow
+    #   在 Startup 阶段就解析失败，连 job 都不会起。顶层 env 会自动注入每个
+    #   step 的 shell，下面两处直接用 $KEEP_FW_RELEASES / $RELEASE_LOG_FILE 即可。
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TZ: Asia/Shanghai
-      KEEP: ${{ env.KEEP_FW_RELEASES }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -2665,10 +2669,9 @@ jobs:
       - name: Append to repository release log
         continue-on-error: true
         if: steps.notes.outputs.status == 'success'
-        env:
-          LOG_FILE: ${{ env.RELEASE_LOG_FILE }}
         run: |
-          KEEP="${KEEP:-5}"
+          KEEP="${KEEP_FW_RELEASES:-5}"
+          LOG_FILE="${RELEASE_LOG_FILE:-RELEASES.md}"
           REPO="$GITHUB_REPOSITORY"
           TAG='${{ steps.bundle.outputs.release_tag }}'
           STAMP='${{ steps.bundle.outputs.release_stamp }}'
@@ -2718,7 +2721,7 @@ jobs:
         env:
           CURRENT_TAG: ${{ steps.bundle.outputs.release_tag }}
         run: |
-          KEEP="${KEEP:-5}"
+          KEEP="${KEEP_FW_RELEASES:-5}"
           echo "保留策略: fw-* Release 只保留最近 ${KEEP} 个（本次 ${CURRENT_TAG} 绝不删）"
           if ! gh release list --repo "$GITHUB_REPOSITORY" --limit 200 \
             --json tagName,createdAt \
