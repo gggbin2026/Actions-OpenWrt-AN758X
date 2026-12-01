@@ -16,13 +16,23 @@
 # 用户说的「每个网口开启」= 每个桥都开 + 该桥每个端口都显式配置，
 # 见 hotplug 脚本。uci-defaults 只跑一次，hotplug 在桥/端口出现时反复套用。
 #
+# 2026-12-01（用户：「STP 就别开起来，不然速度特别慢」）：
+#   · 本脚本**同时**对所有 bridge 段显式写 stp=0，hotplug 同步写
+#     /sys/class/net/<br>/bridge/stp_state=0 立即生效。
+#   · ⚠ IGMP Snooping ≠ STP：前者是桥的组播监听（用户明确要过，保留），
+#     后者是 802.1D 生成树（防二层环路，收敛期 30~50s 不转发）。两者互不相关，
+#     关 STP **不会**影响 IPTV 组播、Querier、DHCP Snooping。
+#   · 为什么还要显式写 0：OpenWrt 旧版 config_generate / 部分上游 board.d
+#     会在 lan 里带 `option stp '1'`；跨版本 sysupgrade 勾「保留配置」也会把
+#     旧 /etc/config/network 的 stp=1 带回来。不写死 0 就可能被这两种路径复活。
+#
 # ⚠ 日志口径：全部 logger -t igmp-snoop，绝不输出 ::warning:: / ::error::
 #   （那是 GitHub Actions 注解语法，在路由器上会变成一条无意义错误日志）。
 # ================================================================
 
 log() { logger -t igmp-snoop "$@"; }
 
-# ---- 1) UCI：所有 bridge 段写 igmp_snooping=1 ------------------------
+# ---- 1) UCI：所有 bridge 段写 igmp_snooping=1 + stp=0 ------------------
 BRSEC=""
 for s in $(uci -q show network 2>/dev/null \
            | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
@@ -39,11 +49,13 @@ fi
 if [ -n "$BRSEC" ]; then
   for s in $BRSEC; do
     uci -q set "network.$s.igmp_snooping=1"
+    # 明确关闭生成树：不写这一行，旧配置 / 上游默认值里的 stp=1 会留着
+    uci -q set "network.$s.stp=0"
   done
   uci -q commit network
-  log "已写入 UCI: 全部 bridge 段[$BRSEC] igmp_snooping=1（network reload 后生效）"
+  log "已写入 UCI: 全部 bridge 段[$BRSEC] igmp_snooping=1 / stp=0（network reload 后生效）"
 else
-  log "提示：/etc/config/network 里没找到 type=bridge 的段；运行期 hotplug 仍会直接写 sysfs 兜底"
+  log "提示：/etc/config/network 里没找到 type=bridge 的段；运行期 hotplug 仍会直接写 sysfs 兜底（含 stp_state=0）"
 fi
 
 # ---- 2) 运行期：逐桥逐端口立即套用（首启桥已存在时）------------------
@@ -119,5 +131,5 @@ fi
 rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null
 [ -d /tmp/luci-modulecache ] && rm -rf /tmp/luci-modulecache/* 2>/dev/null
 
-log "组播配置完成：所有桥 Snooping+Querier / 每端口已配置 / IGMP+组播已放行"
+log "组播配置完成：所有桥 Snooping+Querier / 每端口已配置 / IGMP+组播已放行 / STP 已显式关闭(stp=0)"
 exit 0
