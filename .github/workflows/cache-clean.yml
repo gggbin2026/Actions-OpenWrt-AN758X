@@ -8,8 +8,11 @@ name: Cache Clean
 #     backup    只清 Release 备份里的旧代
 #     prefix    只删指定前缀下的全部条目
 #     all       全删，连 Release 备份一起删（慎用）
+#     runs      只清 Actions 构建历史（运行记录 / 日志 / artifacts），可指定工作流与保留次数
 # ★ dl 也参与 rollover 且只留最新一代：它只增不减，新一轮必是上一轮的超集，
 #   留旧的只会白占 10GB 配额、把工具链缓存挤出去。
+# ★ runs 模式不会释放缓存配额（缓存由 rollover/prefix/all 管），两码事；
+#   定时任务不带 inputs，MODE 兜底 rollover，所以 runs 只能手动触发。
 # =========================================================
 
 on:
@@ -25,12 +28,27 @@ on:
           - backup
           - prefix
           - all
+          - runs
       prefix:
         description: 'mode=prefix 时要删的前缀（如 ponwrt-pbs05-ponwrt-master-an7581-prebuilt）'
         required: false
         default: ''
+      workflow:
+        description: 'mode=runs 时要清的构建工作流文件名；填 all 表示全部工作流'
+        required: false
+        default: 'build-ponwrt.yml'
+      keep_runs:
+        description: 'mode=runs 时保留最近 N 次「已完成」的运行（0=全清；未完成的不占名额）'
+        required: false
+        default: '5'
+      cancel_running:
+        description: 'mode=runs 时是否先取消仍在运行/排队的构建（默认否，只跳过）'
+        required: false
+        default: 'false'
+        type: boolean
   schedule:
     # 每周一 04:20（UTC）做一次轮换；只删旧代，不会让缓存归零
+    # 定时任务不带 inputs，MODE 兜底 rollover，因此 runs 模式只能手动触发
     - cron: '20 4 * * 1'
 
 permissions:
@@ -45,6 +63,9 @@ jobs:
       CACHE_RELEASE: cache-backup
       MODE: ${{ github.event.inputs.mode || 'rollover' }}
       PREFIX: ${{ github.event.inputs.prefix || '' }}
+      WF: ${{ github.event.inputs.workflow || 'build-ponwrt.yml' }}
+      KEEP_RUNS: ${{ github.event.inputs.keep_runs || '5' }}
+      CANCEL_RUNNING: ${{ github.event.inputs.cancel_running || 'false' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -66,6 +87,7 @@ jobs:
           set -uo pipefail
           DELETED=0
           FAILED=0
+          SKIPPED=0
 
           del() {  # del <id> <key>
             if gh cache delete "$1" -R "$GITHUB_REPOSITORY" 2>/dev/null; then
@@ -139,6 +161,82 @@ jobs:
                 done
               exit 0
               ;;
+
+            runs)
+              echo "=== 模式 runs：清理构建历史（workflow=$WF，保留最近 $KEEP_RUNS 次已完成运行）==="
+              case "$KEEP_RUNS" in
+                ''|*[!0-9]*) echo "::error::keep_runs 必须是非负整数，当前='$KEEP_RUNS'"; exit 1 ;;
+              esac
+
+              WF_ARGS=()
+              if [ "$WF" != "all" ]; then WF_ARGS=(--workflow "$WF"); fi
+
+              # --limit 1000：gh 会自动翻页；历史超过 1000 条时再跑一次即可
+              gh run list -R "$GITHUB_REPOSITORY" "${WF_ARGS[@]}" --limit 1000 \
+                --json databaseId,createdAt,status,conclusion,workflowName \
+                --jq 'sort_by(.createdAt) | reverse | .[]
+                      | [.databaseId, .createdAt, .status, (.conclusion // ""), (.workflowName // "")] | @tsv' \
+                > runs.tsv
+
+              echo "共列出 $(wc -l < runs.tsv) 次运行"
+              IDX=0
+              while IFS=$'\t' read -r id created status conclusion wfname; do
+                [ -n "${id:-}" ] || continue
+                FORCE=0
+
+                # 绝不动本次清理任务自己（workflow=all 时它也会被列出来）
+                if [ "$id" = "${GITHUB_RUN_ID:-}" ]; then
+                  echo " ⏭ $id 本次清理任务自身，跳过"
+                  continue
+                fi
+
+                # GitHub 只允许删除「已完成」或「超过两周」的运行；
+                # 进行中/排队的默认跳过，勾了 cancel_running 才强制取消后再删。
+                if [ "$status" != "completed" ]; then
+                  if [ "$CANCEL_RUNNING" != "true" ]; then
+                    echo " ⏭ $id ${created:0:16} $status 未完成，跳过（cancel_running=true 可处理）"
+                    SKIPPED=$((SKIPPED+1))
+                    continue
+                  fi
+                  echo " 🛑 取消 $id ($status) ..."
+                  gh run cancel "$id" -R "$GITHUB_REPOSITORY" --force >/dev/null 2>&1 || true
+                  st=unknown
+                  for i in $(seq 1 12); do
+                    st=$(gh run view "$id" -R "$GITHUB_REPOSITORY" \
+                         --json status -q .status 2>/dev/null || echo unknown)
+                    [ "$st" = "completed" ] && break
+                    sleep 5
+                  done
+                  if [ "$st" != "completed" ]; then
+                    echo " ⏭ $id 取消后仍未结束，跳过删除（下次运行再清）"
+                    SKIPPED=$((SKIPPED+1))
+                    continue
+                  fi
+                  FORCE=1
+                fi
+
+                # 保留名额只给「原本就已完成的运行」，刚被取消的不占名额
+                if [ "$FORCE" = "0" ]; then
+                  IDX=$((IDX+1))
+                  if [ "$IDX" -le "$KEEP_RUNS" ]; then
+                    echo " ✅ 保留 #$IDX $id ${created:0:16} ${conclusion:-$status} ${wfname:-}"
+                    continue
+                  fi
+                fi
+
+                # 走 REST DELETE 而非 gh run delete：无交互确认、返回码可控
+                if gh api --method DELETE \
+                     "repos/$GITHUB_REPOSITORY/actions/runs/$id" >/dev/null 2>&1; then
+                  echo " 🗑 $id ${created:0:16} ${conclusion:-$status} ${wfname:-}"
+                  DELETED=$((DELETED+1))
+                else
+                  echo " ⚠️ $id 删除失败"
+                  FAILED=$((FAILED+1))
+                fi
+              done < runs.tsv
+              echo "删除 $DELETED 个，跳过 $SKIPPED 个，失败 $FAILED 个"
+              ;;
+
 
             *)
               echo "=== 模式 rollover：每个前缀只留最新一代 ==="

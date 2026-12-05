@@ -33,6 +33,7 @@ env:
   FW_DESC_SUFFIX: ''               # 留空 = "· qwe · <构建时间>"；填了则完全自定义
   # 固件 Release 策略：GitHub Release 本身没有过期时间（长期有效），
   # 为控制仓库体积，只保留最近 5 次成功发布的固件 Release，更早的自动删除。
+  # v31：publish 成功后必定执行并复核剩余数量；RELEASES.md 也同步裁到 5 行。
   # ★ v26：一次发布 = 一个下载页（含两台），5 次即 5 个下载页、20 个 .itb。
   # 只清理 fw- 前缀；cache-backup（工具链缓存）与旧版滚动 Release 一律不动。
   KEEP_FW_RELEASES: '5'
@@ -2496,13 +2497,14 @@ jobs:
           echo "status=success" >> "$GITHUB_OUTPUT"
       - name: Delete workflow runs
         # 默认停用：run 日志和 Artifact 是排查编译问题的唯一线索，
-        # 长期保留不影响 Release 体积。想启用把 env.CLEAN_WORKFLOW_RUNS 改成 'true'。
+        # 长期保留不影响 Release 体积。想启用把 env.CLEAN_WORKFLOW_RUNS 改成 'true'；
+        # v31 起启用后也只保留最近 5 次运行（与 KEEP_FW_RELEASES 口径一致）。
         if: steps.compile.outputs.status == 'success' && env.CLEAN_WORKFLOW_RUNS == 'true'
         uses: Mattraks/delete-workflow-runs@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           retain_days: 90
-          keep_minimum_runs: 20
+          keep_minimum_runs: 5
 
       # ---------------------------------------------------------------
       # 2026-11-23：用户要求「下载页不要出现缓存文件」。
@@ -2690,8 +2692,9 @@ jobs:
             OLD="$(printf '%s\n' \
               '# 固件发布记录' \
               '' \
-              '> 本文件由 Build PonWrt 每次成功发布后自动追加一行，可长期倒查。' \
-              '> 每次发布是一个下载页，含两台机器的固件；详细说明见对应 Release。' \
+              '> 本文件由 Build PonWrt 每次成功发布后自动追加一行。' \
+              '> v31 起与 KEEP_FW_RELEASES 联动，只保留最近 5 条；完整历史看各 Release 页面。' \
+              '> 每次发布是一个下载页，含两台机器的固件（直接升级 + UBOOT 刷机）。' \
               '' \
               '| 编译时间（Asia/Shanghai） | 适用光猫 | profile | Release | 源码提交 | 备注 |' \
               '|---|---|---|---|---|---|')"
@@ -2701,6 +2704,16 @@ jobs:
             exit 0
           fi
           NEW="$(printf '%s\n%s\n' "$OLD" "$LINE")"
+          # v31：发布记录表也只留最近 KEEP 行，和 Release 保留策略对齐。
+          # 数据行特征：以 "| YYYYMMDD-HHMMSS |" 开头；表头/说明原样保留。
+          FIRST="$(printf '%s\n' "$NEW" | grep -nE '^\| [0-9]{8}-[0-9]{6} \|' | head -1 | cut -d: -f1 || true)"
+          if [ -n "$FIRST" ] && [ "$FIRST" -gt 1 ]; then
+            HEADER="$(printf '%s\n' "$NEW" | head -n "$((FIRST - 1))")"
+            ROWS="$(printf '%s\n' "$NEW" | tail -n "+$FIRST" \
+                      | grep -E '^\| [0-9]{8}-[0-9]{6} \|' | tail -n "$KEEP")"
+            NEW="$(printf '%s\n%s\n' "$HEADER" "$ROWS")"
+            echo "ℹ 发布记录已裁到最近 ${KEEP} 行"
+          fi
           B64="$(printf '%s' "$NEW" | base64 -w0)"
           if [ -n "$SHA" ]; then
             gh api -X PUT "$API" -f message="chore: 记录固件发布 ${TAG}" \
@@ -2714,39 +2727,108 @@ jobs:
               || echo "::warning::RELEASES.md 写入失败（固件已发布，不影响下载）"
           fi
 
-      # 单次清理：一个 job、一个 CURRENT_TAG，不再需要错峰 sleep
+      # ---------------------------------------------------------------
+      # v31「只保留 5 条」做实（2026-12-05）
+      #   旧段用 `gh release list --jq '[...]'` 把过滤结果直接当文件，
+      #   输出格式受 gh 版本影响；再加 `2>/dev/null` 把 gh release delete
+      #   的错误全吞掉，结果是「日志显示 ✅ 清理完成、Releases 页面却长期
+      #   挂着 9+ 个 fw-*」。实际线上核验：12-02 发布后仍有 9 个固件 Release。
+      #   现在改成：原始 JSON → 系统 jq 过滤排序 → 删除错误可见 → 删完复核。
+      # ---------------------------------------------------------------
       - name: Keep latest firmware releases (prune old fw-*)
-        continue-on-error: true
+        continue-on-error: true   # 清理失败不拖垮整个发布，但会打 ::warning::
         if: success()
         env:
           CURRENT_TAG: ${{ steps.bundle.outputs.release_tag }}
         run: |
+          set -uo pipefail
           KEEP="${KEEP_FW_RELEASES:-5}"
-          echo "保留策略: fw-* Release 只保留最近 ${KEEP} 个（本次 ${CURRENT_TAG} 绝不删）"
+          case "$KEEP" in
+            ''|*[!0-9]*) echo "::error::KEEP_FW_RELEASES 必须是非负整数，当前='$KEEP'"; exit 1 ;;
+          esac
+          echo "保留策略: 固件 Release 只保留最近 ${KEEP} 个（本次 ${CURRENT_TAG} 绝不删）"
+
+          # ★ 不用 gh 的 --jq：先拿标准 JSON 数组，再交给系统 jq，格式完全可控
           if ! gh release list --repo "$GITHUB_REPOSITORY" --limit 200 \
-            --json tagName,createdAt \
-            --jq '[.[] | select(.tagName | startswith("fw-"))] | sort_by(.createdAt) | reverse' \
-            > /tmp/fw_releases.json 2>/dev/null; then
-            echo "::warning::列 Release 失败（API 限流？），本次跳过清理"
+               --json tagName,createdAt > /tmp/raw_releases.json 2>/tmp/gh_list_err; then
+            echo "::warning::列 Release 失败：$(tail -2 /tmp/gh_list_err | tr '\n' ' ')"
+            echo "::warning::本次跳过清理；下次编译会再试，也可手动删"
             exit 0
           fi
-          TOTAL="$(jq 'length' /tmp/fw_releases.json 2>/dev/null || echo 0)"
-          echo "当前 fw-* Release 共 ${TOTAL} 个"
+          jq -c '[.[] | select(.tagName | startswith("fw-"))]
+                 | sort_by(.createdAt) | reverse' /tmp/raw_releases.json \
+            > /tmp/fw_releases.json
+          TOTAL="$(jq 'length' /tmp/fw_releases.json)"
+          echo "清理前 fw-* Release 共 ${TOTAL} 个"
           jq -r --argjson keep "${KEEP}" '.[$keep:] | .[].tagName' /tmp/fw_releases.json \
-            > /tmp/fw_prune.txt 2>/dev/null || true
+            > /tmp/fw_prune.txt
           if [ ! -s /tmp/fw_prune.txt ]; then
             echo "✅ 未超过 ${KEEP} 个，无需清理"
             exit 0
           fi
+
+          DEL=0; FAIL=0
           while IFS= read -r TAG; do
             [ -z "$TAG" ] && continue
-            [ "$TAG" = "$CURRENT_TAG" ] && { echo "跳过本次 Release: ${TAG}"; continue; }
-            echo "--- 删除过期固件 Release: ${TAG}"
-            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null \
-              || echo "::warning::${TAG} 删除失败（可能已被手动删除）"
-            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 || true
+            [ "$TAG" = "$CURRENT_TAG" ] && { echo "  ⏭ 跳过本次 Release: ${TAG}"; continue; }
+            # --cleanup-tag 连 tag 一起删；不吞 stderr，失败原因直接进日志
+            if gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag \
+                 > /tmp/del_out 2>/tmp/del_err; then
+              echo "  🗑 已删除 ${TAG}（含同名 tag）"
+              DEL=$((DEL + 1))
+            else
+              echo "  ⚠️ 删除失败 ${TAG}: $(tail -1 /tmp/del_err)"
+              FAIL=$((FAIL + 1))
+            fi
           done < /tmp/fw_prune.txt
-          echo "✅ 清理完成，保留最近 ${KEEP} 次固件发布"
+          echo "清理完成：删除 ${DEL} 个，失败 ${FAIL} 个"
+          [ "$FAIL" -gt 0 ] && \
+            echo "::warning::${FAIL} 个旧 Release 没删掉（检查 GITHUB_TOKEN 权限 / API 限流），下次编译会重试"
+
+          # 复核：删完再列一次，打印实际剩余数，不再出现「日志说清理了、页面没变」
+          if gh release list --repo "$GITHUB_REPOSITORY" --limit 200 \
+               --json tagName > /tmp/raw_after.json 2>/dev/null; then
+            LEFT="$(jq '[.[] | select(.tagName | startswith("fw-"))] | length' /tmp/raw_after.json)"
+            echo "✅ 复核：当前 fw-* Release 实际剩余 ${LEFT} 个（目标 ≤ ${KEEP}）"
+            [ "$LEFT" -gt "$KEEP" ] && \
+              echo "::warning::复核发现仍超过 ${KEEP} 个，请把上面失败的 tag 手动删一次"
+          fi
+
+      # ---------------------------------------------------------------
+      # v31：清掉「不算固件、却一直占着 Releases 列表」的历史缓存 Release。
+      #   release_backup 早已默认关、cache-backup 上面另删，缓存现在全走
+      #   actions/cache + cache-keepalive.yml，这类 tag 已无任何用途。
+      #   保守识别：tag 必须是 ponwrt-*-prebuilt/source-master，且资产里
+      #   确实有 .tzst 缓存包；fw-* / cache-backup / 本次发布一律不碰。
+      # ---------------------------------------------------------------
+      - name: Prune legacy cache releases
+        continue-on-error: true
+        if: success()
+        run: |
+          if ! gh release list --repo "$GITHUB_REPOSITORY" --limit 200 \
+               --json tagName > /tmp/legacy_raw.json 2>/dev/null; then
+            echo "ℹ 列 Release 失败，跳过历史缓存清理"; exit 0
+          fi
+          jq -r '.[] | select(.tagName | test("^ponwrt-.*-(prebuilt|source)-master$")) | .tagName' \
+            /tmp/legacy_raw.json > /tmp/legacy_tags.txt 2>/dev/null || true
+          if [ ! -s /tmp/legacy_tags.txt ]; then
+            echo "ℹ 无历史缓存 Release，无需清理"; exit 0
+          fi
+          while IFS= read -r TAG; do
+            [ -z "$TAG" ] && continue
+            ASSETS="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+                        --json assets -q '.assets[].name' 2>/dev/null | head -5 || true)"
+            case "$ASSETS" in
+              *.tzst*)
+                if gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" \
+                     --yes --cleanup-tag > /dev/null 2>&1; then
+                  echo "  🗑 已删除历史缓存 Release: ${TAG}"
+                else
+                  echo "  ⚠️ 历史缓存 Release 删除失败: ${TAG}（可手动删）"
+                fi ;;
+              *) echo "  ⏭ ${TAG} 资产不是缓存包，跳过（避免误删）" ;;
+            esac
+          done < /tmp/legacy_tags.txt
 
   # 缓存轮换：单独成 job 是为了能上 concurrency，且失败不影响构建结论。
   # 脚本先确认当前 key 已在缓存里再删，避免删掉唯一一份。

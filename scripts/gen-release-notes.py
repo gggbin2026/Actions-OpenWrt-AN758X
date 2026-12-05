@@ -8,6 +8,7 @@ artifact；publish job 把它们重命名成「<机型>_sysupgrade_<TS>.itb /
 <机型>_uboot-recovery_<TS>.itb」，然后调用本脚本生成**一份** release.txt。
 
 所以下载页要改文案，只改这一个文件，不用再分机型维护两份日志。
+下载表为「机型 / 用途 / 文件」三列（每台两行），并附「四个包共用什么、差什么」。
 插件清单从每个机型随 artifact 带来的 `firmware.config`（即最终 .config）
 实读，不手抄；两台配置取交集作「公共插件」，差集作「机型差异」。
 
@@ -42,6 +43,9 @@ DEV = {
     'XG-040G-MD': ('nokia_xg-040g-md-ubi',
                    'Nokia XG-040G-MD（UBI，双 USB，无 WiFi）'),
 }
+# 下载表用短名，避免三列表在手机竖屏被机型全称挤爆
+DEV_SHORT = {'HG5585F-CT': '烽火 HG5585F-CT',
+             'XG-040G-MD': 'Nokia XG-040G-MD'}
 # 只允许这三个机型专属差异；workflow 的 Validate configuration 已硬校验
 LUCI_RE = re.compile(r'^luci-(app|theme|mod|i18n)-')
 # 编译期硬校验只放行这两个 040G-MD 专属的 LuCI 包
@@ -109,26 +113,35 @@ w('| 内核 / 包管理 | Linux 6.18 / apk（全量签名） |\n')
 w('| Release tag | `%s` |\n\n' % TAG)
 
 # ---------------------------------------------------------------- 下载表
+# 三列表（机型 / 用途 / 文件）：每台两行，一眼看清刷哪个文件，
+# 不再把两个用途横向塞进同一行；参考其它固件发布页的做法。
 w('## 下载与校验\n\n')
-w('| 适用光猫 | 直接升级固件（LuCI「系统 → 备份/升级」） '
-  '| UBOOT 刷机固件（U-Boot web / 救砖） |\n')
-w('|---|---|---|\n')
+w('| 机型 | 用途 | 文件 |\n|------|------|------|\n')
+USE = [('sysupgrade', '系统内升级'),
+       ('uboot-recovery', 'UBOOT / TTL 首次刷机')]
 for short, (_, cn) in DEV.items():
-    s = files['sysupgrade'].get(short)
-    u = files['uboot-recovery'].get(short)
-    if not s and not u:
-        continue
-    sc = '`%s`' % s[0] if s else '（本次未产出）'
-    uc = '`%s`' % u[0] if u else '（本次未产出）'
-    w('| %s（`%s`） | %s | %s |\n' % (cn, DEV[short][0], sc, uc))
+    for kind, label in USE:
+        f = files[kind].get(short)
+        if not f:
+            continue
+        w('| %s | %s | `%s` |\n'
+          % (DEV_SHORT.get(short, cn), label, f[0]))
 w('\n')
-w('- **直接升级固件** = `squashfs-sysupgrade.itb`：LuCI「系统 → 备份/升级」直接刷，'
-  '日常升级用这个。\n')
-w('- **UBOOT 刷机固件** = `initramfs-recovery.itb`：FIT image，'
-  '供 U-Boot web 恢复页 / 救砖 / 首次从原厂切换使用。底座每个机型只产这两个镜像，'
-  '没有第三种格式；发布时只做了重命名，镜像内容一字未改。\n')
-w('- SHA256 见同页 `sha256sums` 附件（只列本次上传的 `.itb`）；'
-  '`config.buildinfo` / `profiles.json` / 原始文件名仍在本次 run 的 Artifact 里。\n')
+w('### 四个包共用什么、差什么\n\n')
+w('| 对比 | 共用 | 差什么 |\n|------|------|--------|\n')
+w('| 两台机型之间 | 同一次编译、同一源码提交、同一软件层（LuCI 插件 / 主题 / '
+  '语言包逐项一致）、同一出厂默认（IP / 账号 / DNS / NTP / IPv6 / 主题 / '
+  '完整时间格式 / Snooping / STP） | 只有板级硬件包：烽火多 MT7916D WiFi 与 PON 驱动；'
+  'Nokia 多 PHY 固件与集客 AC 中文版 |\n')
+w('| 两类固件之间 | 同一 rootfs、同一编译时间 | `sysupgrade` = squashfs 直接升级；'
+  '`uboot-recovery` = initramfs FIT，给 U-Boot / TTL 用。底座每机型只产这两个镜像，'
+  '发布时仅重命名 |\n')
+w('| 该刷哪个 | — | **日常升级** → 系统内升级；**从原厂首次刷 / 变砖** → '
+  'UBOOT / TTL 首次刷机 |\n\n')
+w('- 四个都是裸 `.itb` 普通文件，**无压缩包、不用解压**；文件名末段 `%s` 是编译时间。\n'
+  % (TS or 'YYYYMMDD-HHMM'))
+w('- SHA256 见同页 `sha256sums`（只列本次上传的 `.itb`）；`config.buildinfo` / '
+  '`profiles.json` / 原始文件名仍在本次 run 的 Artifact 里。\n')
 w('- ⚠ 跨版本 sysupgrade **不要勾「保留配置」**：旧 `/etc/config/*` 会盖掉'
   '账号、DNS、NTP、IPv6、主题等出厂默认。\n\n')
 
@@ -192,7 +205,7 @@ if other:
 i18n = sorted(p for p in common if p.startswith('luci-i18n-') and p.endswith('-zh-cn'))
 w('\n- 简体中文包：`%d` 个；两台的 LuCI 插件与出厂设置逐项对齐，'
   '只在下面三项硬件相关包上不同。\n' % len(i18n))
-w('- 文件传输：`系统 → 文件传输`；状态页：`Dashboard`。\n\n')
+w('- 文件传输：`系统 → 文件传输`（可传到 `/www`）；状态页：LuCI 概览。\n\n')
 
 # ---------------------------------------------------------------- 机型差异
 if len(cfgs) < 2:

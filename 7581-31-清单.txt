@@ -1,0 +1,105 @@
+7581-31 交付清单 · 全量包
+生成时间: 2026-12-05 12:03 (Asia/Shanghai)
+平台: Airoha AN7581 · 烽火 HG5585F-CT / Nokia XG-040G-MD
+
+包类型: 全量
+文件数: 86（不含本清单）
+未压缩合计: 1159494 bytes (1132.3 KB，不含本清单)
+
+— 口径 —
+全量包 = 截至 v31 的完整仓库快照（已是精简后状态），体积大。
+适用: 拿不准之前传没传、换电脑、想一次到位；不依赖历史包。
+含 5 个 workflow / 16 份 config / files/ / scripts/ / tools/ / custom/。
+仓库里若仍散着旧 md 或现机脚本，cp -a 不会删它们（不影响编译）。
+
+— 文件清单（字节）—
+       594  .gitattributes
+    157852  .github/workflows/build-ponwrt.yml
+     12923  .github/workflows/cache-clean.yml
+      6971  .github/workflows/cache-keepalive.yml
+     18008  .github/workflows/test-private-repo.yml
+     27009  .github/workflows/warm-cache.yml
+       146  .gitignore
+     11144  README.md
+      2032  RELEASES.md
+     30880  configs/an7581.config
+     25863  configs/an7583.config
+     36620  configs/fiberhome_an4475-g2-wifi7.config
+     28388  configs/fiberhome_an4475-g2.config
+     26077  configs/fiberhome_hg5382a.config
+     41746  configs/fiberhome_hg5585f-ct.config
+     26795  configs/fiberhome_hg5585f-cu.config
+     26072  configs/gemtek_xg2010g.config
+     30372  configs/h3c_hm2004-du.config
+     42120  configs/nokia_xg-040g-md-ubi.config
+     26408  configs/nokia_xg-040g-mf-ubi.config
+     26379  configs/nokia_xg-040g-mf.config
+     26233  configs/nokia_xg-040g-tf-ubi.config
+     26009  configs/unionman_ung00a.config
+     26144  configs/znxt_zn504xg-d.config
+     26681  configs/znxt_zn515xg-d.config
+      1776  custom/README.md
+       813  custom/gecoosac/gecoosac.lua
+     89421  diy-part1.sh
+     10273  diy-part2.sh
+      1298  files/etc/config/ddns
+       224  files/etc/config/filetransfer
+        74  files/etc/config/homebox
+      1341  files/etc/config/igmpproxy
+       135  files/etc/config/miaplus
+      3164  files/etc/config/rtp2httpd
+      4849  files/etc/hotplug.d/net/99-bridge-multicast
+      3248  files/etc/init.d/homebox
+      1778  files/etc/init.d/miaplus
+       668  files/etc/miaplus.include
+      1388  files/etc/multicast-allow.nft
+      1667  files/etc/rogue-dhcp.nft
+      1269  files/etc/uci-defaults/94-mtwifi-backend-perm
+      2882  files/etc/uci-defaults/96-wifi-5g-cn
+       318  files/etc/uci-defaults/98-tempinfo-perm
+      9655  files/etc/uci-defaults/99-z-custom-defaults
+      4114  files/etc/uci-defaults/99-zz-ddns-only-oray
+      3543  files/etc/uci-defaults/99-zz-dhcp-snooping
+      2803  files/etc/uci-defaults/99-zz-dns-cleanup
+       758  files/etc/uci-defaults/99-zz-filetransfer
+      2004  files/etc/uci-defaults/99-zz-gecoosac
+      2690  files/etc/uci-defaults/99-zz-homebox
+      6582  files/etc/uci-defaults/99-zz-igmp-snooping
+      1983  files/etc/uci-defaults/99-zz-luci-lang
+      4325  files/etc/uci-defaults/99-zz-miaplus
+      5597  files/etc/uci-defaults/99-zz-passwall-dns
+      2464  files/etc/uci-defaults/99-zz-theme-fallback
+      9097  files/etc/uci-defaults/99-zzz-services-boot
+      1528  files/sbin/cpuusage
+      3676  files/sbin/tempinfo
+      5675  files/usr/lib/lua/luci/controller/admin/filetransfer.lua
+      1347  files/usr/lib/lua/luci/controller/miaplus.lua
+      4107  files/usr/lib/lua/luci/view/filetransfer/index.htm
+      5261  files/usr/sbin/miaplus-apply
+      1725  scripts/cache-roll.jq
+      2468  scripts/check-dts-refs.py
+     10380  scripts/check-upstream.sh
+      6059  scripts/defconfig.sh
+      8242  scripts/diy-part2-crypto.sh
+     13317  scripts/gen-release-notes.py
+      1677  scripts/git_askpass.sh
+      2682  scripts/patch-cargo-offline.sh
+      2451  scripts/patch-luci-cpuusage.sh
+      6797  scripts/prepare-build-host.sh
+     15350  scripts/prepare-rust.sh
+     23930  scripts/pwrt-cache.sh
+       810  scripts/rust-prebuilt.mk
+      2045  tools/DNS_现机清理.sh
+      2424  tools/FCC_现机修复.sh
+      3390  tools/Homebox_现机救急.sh
+      4001  tools/STP_现机关闭.sh
+      1275  tools/主题_现机切换.sh
+     15919  tools/服务_现机一键.sh
+     11051  tools/服务状态_现机一键.sh
+      4165  tools/组播_现机一键.sh
+      1277  tools/集客AC_现机启用.sh
+    104798  固件修复与配置总览.md
+
+只传一个即可；推荐拿不准时传 7581-31-全量.zip。
+历史 累积最终修复包_* / 增量修复包_* / 修复包_v* 的 zip 一律作废。
+命名规范见仓库 固件修复与配置总览.md「交付包命名规范」。
