@@ -1,0 +1,117 @@
+7581-39 交付清单 · 增量包
+生成时间: 2026-12-06 21:25 (Asia/Shanghai)
+平台: Airoha AN7581 · 烽火 HG5585F-CT / Nokia XG-040G-MD
+
+包类型: 增量
+文件数: 17（不含本清单）
+未压缩合计: 533575 bytes (521.1 KB)
+
+════ 本轮三件事 ════
+用户：「委派 IPv6 前缀等都没关闭」「br-iptv 网桥没建立，pon0.3801 那两个
+设置了但没建网桥、接口处也没建 IPTV 接口并让 br-iptv 作设备」
+「仪表盘显示还是不正常，是没用最新版本导致的吗？下次编译都要先同步最新版本」
+
+线上核验：main 已是 v38 完整态（workflow 3024 行 diff=0、7581-38-清单.txt 在位），
+run 47615683637 success（发布 fw-bundle-20261206-160738）。
+→ 三个问题都不是漏传文件，是运行期没生效 + 插件版本落后。
+
+【一】IPv6 全关：根因是执行链，不是脚本内容
+  ipv6-off-apply 本身完整（ipv6=0 / delegate=0 委派前缀 / sourcefilter=0 源路由 /
+  删 ULA·DUID·WAN6·隧道 / RA·DHCPv6·NDP disabled / 租期 2h）。
+  真因：uci-defaults 只首次开机跑一次；sysupgrade 勾「保留配置」时整批不重跑。
+  而 zz-ipv6-off 的 enable 动作本身写在 uci-defaults 里 → 开机复核服务根本没起来。
+  修法：新增 files/etc/hotplug.d/net/98-factory-defaults —— net 事件目录扫描，
+  不需 enable / rc.d 链接（squashfs 文件在保留配置时仍可见），任何接口 up 都复核；
+  99-zzz-ipv6-off 再补 enable + 直接建 /etc/rc.d/S18 链接双保险。
+
+【二】br-iptv 没建：两条旧门控
+  PON_DEV=pon0 名字没错（PonWrt 光口缺省、恩山/微信教程、en7581-base.dtsi 三方印证）。
+  ① 旧脚本 if [ ! -d /sys/class/net/pon0 ] 门控整段：uci-defaults 跑得早，
+     XPON 驱动还没 probe → VLAN/桥/接口全跳过。UCI 根本不需设备已存在。
+  ② 旧脚本 if uci get network.iptv 存在就整个跳过 → 正是「两个 VLAN 有、桥没有」。
+  修法：新增共用库 files/usr/sbin/iptv-vlan-apply，无条件写 UCI、逐项幂等补全：
+     两个 8021q device → br_iptv(ports 含 pon0.2208 + pon0.3801, type=bridge)
+     → network.iptv(device=br-iptv, proto 保留用户值) → firewall zone iptv
+     → 所有桥 snooping/querier/interval/stp。去掉两道门控；新增 init.d/zz-iptv-vlan。
+  fake UCI 四场景全过：全缺 / iptv存在桥缺失(★补出桥、保留自定义proto、纠正device)
+  / 齐全(0写入) / 二次运行逐字节幂等。
+  用户自定义 proto=dhcp 时还会自动补 defaultroute=0 / peerdns=0，不抢公网路由。
+
+【三】仪表盘：版本落后实锤，且升级方式会翻车
+  我们锁 luci-app-vantage v1.1.1（11月初），上游已到 v1.3.1（12-04），
+  中间 v1.2.0/1.2.1/1.2.2/1.2.3/1.3.0 共 5 个正式版。用户判断正确。
+  但旧做法把 v1.1.1 的 CSS/JS 全文 cp 覆盖：v1.3.1 的 app.css 134832B
+  (v1.1.1 124321B)、overview.js 370829B (281174B)，直接换 tag 会把新版样式降级。
+  修法：diy-part1.sh 每次编译自动解析最新稳定 tag
+    (git ls-remote --tags --refs → sort -V | tail -1，排除 test/beta/rc)，
+    失败回退 v1.3.1，可用 VT_TAG=vX.Y.Z 锁定，日志打印「已同步最新版本」。
+  兼容层改纯补丁片段追加：custom/vantage/argon-fix.css (V3) + css-fallback.js (V3)，
+    cat >> 到上游文件末尾 + marker 防重复，上游全文一个字节不覆盖。
+  实测 v1.1.1 与 v1.3.1 两版：前缀逐字节不变、marker 各 1、node --check、
+    CSS 括号平衡、二次运行 0 变更。上游 v1.3.1 的 loadCss 仍只用
+    adoptedStyleSheets、app.css 仍用 :where() → 两个补丁都仍需要。
+
+【四】「每次编译先同步最新版本」落地
+  · 固件源码 pbs05/ponwrt@master：每轮 --depth=1 现拉，官方修复自动跟随（一直如此）
+  · 第三方包走 main/master 分支：clone 取尖端，每次编译自动最新（一直如此）
+  · 统计界面：v39 起自动解析最新 tag（本版新增）
+  · 集客 AC 锁 V2.2.20251015，比对确认已是最新 tag，无需改动
+  · check-upstream.sh 新增「第三方插件版本比对」层（6 个关键仓库最新 tag + 本仓模式）
+    实跑：统计界面 v1.3.1 / 集客AC V2.2.20251015 / rtp2httpd v3.17.2 /
+    PassWall 26.12.1-1 / netspeedtest v5.2.1；永远 exit 0，不阻断编译。
+
+【五】本包改了什么
+  新增 7 文件：iptv-vlan-apply、98-factory-defaults、zz-iptv-vlan、
+    出厂默认_现机修复.sh、argon-fix.css、css-fallback.js、清理旧覆盖层.sh(增量包)
+  改造 8 文件：diy-part1.sh、99-zz-iptv-vlan、99-zzz-ipv6-off、workflow 核查段、
+    check-upstream.sh、gen-release-notes.py、custom/README.md、README/总览
+  ⚠ 未改动：v38 下载页动态渲染 / v37 单机型发布修复 / v36 全中文流程树 /
+    两份 config 全部 =y / 发布清理保留 5 条 / files/ 其余出厂默认。
+  ⚠ workflow 的 v39 核查段全部非阻断（只 ::warning::），避免 #37/#38/#50 误伤。
+
+【六】验证
+  ✅ 5 YAML safe_load / 主流程 39 run 块 bash -n 0 错误 / env 块内 env 引用 0 处
+  ✅ 65 shell（3 个 bash-only 脚本按既有口径用 bash -n 通过）/ 2 Python / JS / CSS / nft
+  ✅ fake UCI 四场景 + 幂等（含「iptv 存在桥缺失」补桥）
+  ✅ 真实 v1.1.1 / v1.3.1 文件追加补丁双版本验证
+  ✅ 单机型 / 双机型下载页渲染各自正确
+  ✅ 上游三层比对实跑：配置层 21 一致 / 7 上游差异（不参与构建）/ 10 本地定制；
+    源码层 fork 今日又删 luci-app-airoha-npu 目录 → 不切源码、不开 WED
+
+【七】上传
+  cp -a ~/7581-39-增量/. .
+  sh 清理旧覆盖层.sh                 # 删 3 份旧上游全文，执行后自删
+  sh 仓库精简.sh                    # 可选：清历史遗留，执行后自删
+  sh scripts/check-upstream.sh     # 固定动作，只读（现在三层）
+  git add -A && git commit -m "fix: 出厂默认持续生效 + Vantage 自动同步最新版" && git push origin main
+  已刷机立刻修（不用重编）：sh tools/出厂默认_现机修复.sh
+  ⚠ 刷机别勾「保留配置」；仪表盘改版后 Ctrl+F5 或无痕窗口（LuCI ?v= 缓存旧 CSS）。
+  ⚠ 不要用 Re-run failed jobs（用触发那一刻的 commit 快照）；重新触发一次即可。
+
+【八】口径
+增量包 = 相对【线上 v38 (1fa17dd2)】的全部改动 + 新增，共 17 个文件。
+⚠ v38 已完整上传，本包是纯增量（不累积 v36/v37）。
+适用：线上是 v38（本次已核实）。
+两个一次性清理脚本执行后自删；删除动作需随 git add -A 提交。
+
+命名规范见 固件修复与配置总览.md「交付包命名规范」。
+历史 7581-38-* 及更早 zip 一律作废。
+
+— 文件清单（字节）—
+    172083  .github/workflows/build-ponwrt.yml
+     25254  README.md
+      3399  custom/README.md
+      4556  custom/vantage/argon-fix.css
+      1279  custom/vantage/css-fallback.js
+     91660  diy-part1.sh
+      2835  files/etc/hotplug.d/net/98-factory-defaults
+       577  files/etc/init.d/zz-iptv-vlan
+      6827  files/etc/uci-defaults/99-zz-iptv-vlan
+      1304  files/etc/uci-defaults/99-zzz-ipv6-off
+      6810  files/usr/sbin/iptv-vlan-apply
+     13220  scripts/check-upstream.sh
+     17514  scripts/gen-release-notes.py
+      6739  tools/出厂默认_现机修复.sh
+      1107  仓库精简.sh
+    177833  固件修复与配置总览.md
+       578  清理旧覆盖层.sh

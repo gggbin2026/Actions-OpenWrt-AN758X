@@ -1,0 +1,56 @@
+#!/bin/sh
+# ============================================================================
+# 98-factory-defaults —— 出厂默认「持续生效」兜底  ·  v39 / 2026-12-06
+#
+# 为什么需要它（用户 2026-12-06 反馈 IPv6 没关 / br-iptv 没建的根因）：
+#   · uci-defaults 只在**首次开机**跑一次，执行完被 /etc/init.d/boot 删除；
+#     跨版本 sysupgrade 勾「保留配置」时旧 /etc/config/* 盖回来，且
+#     「uci-defaults 已执行」的标记也在 → **整批 uci-defaults 都不重跑**。
+#   · /etc/init.d/zz-ipv6-off 虽写成开机服务，但 enable 动作本身在
+#     99-zzz-ipv6-off（uci-defaults）里；uci-defaults 不跑 → 服务没 enable
+#     → 开机也不复核。这就是「脚本写了、注释说兜底了、实际没生效」。
+#
+# ★ /etc/hotplug.d/net/ 是**目录扫描**，不需要 enable / rc.d 链接：
+#   squashfs 里的脚本在 overlay 没有同名文件时始终可见，任何一次网络
+#   接口 up/down（开机 br-lan 起来必然发生）都会触发。保留配置也拦不住。
+#
+# 幂等：两个库都是「值不同才写」，且用 /tmp 标记 5 秒内不重复执行，
+#       避免 netifd 连续事件造成反复 commit。
+# ============================================================================
+
+[ -n "$INTERFACE" ] || exit 0
+case "$INTERFACE" in
+  lo|pppoe-*|*.*) exit 0 ;;   # 子接口/VLAN/拨号虚接口不必触发
+esac
+
+# 节流：同一轮开机只跑第一次（间隔 >5 秒允许再跑，便于热插拔补配置）
+STAMP=/tmp/factory-defaults.stamp
+now="$(date +%s 2>/dev/null || echo 0)"
+if [ -f "$STAMP" ]; then
+  last="$(cat "$STAMP" 2>/dev/null || echo 0)"
+  case "$last" in ''|*[!0-9]*) last=0 ;; esac
+  [ $((now - last)) -lt 5 ] && exit 0
+fi
+echo "$now" > "$STAMP" 2>/dev/null || :
+
+[ -x /usr/sbin/ipv6-off-apply ]   && /usr/sbin/ipv6-off-apply   >/dev/null 2>&1 || :
+[ -x /usr/sbin/iptv-vlan-apply ]  && /usr/sbin/iptv-vlan-apply  >/dev/null 2>&1 || :
+
+# 顺手把两个开机服务 enable 一次（uci-defaults 没跑时这里补上）
+for svc in zz-ipv6-off zz-iptv-vlan; do
+  [ -x "/etc/init.d/$svc" ] && /etc/init.d/$svc enable >/dev/null 2>&1 || :
+done
+
+# 桥级 sysfs：桥自身 multicast_router=2（CPU 才收得到组播）
+for b in /sys/class/net/*/bridge; do
+  [ -d "$b" ] || continue
+  setw() { [ -w "$1" ] || return 0; [ "$(cat "$1" 2>/dev/null)" = "$2" ] && return 0; echo "$2" > "$1" 2>/dev/null || :; }
+  setw "$b/multicast_snooping"        1
+  setw "$b/multicast_querier"         1
+  setw "$b/multicast_query_interval"  6000
+  setw "$b/multicast_router"          2
+  setw "$b/stp_state"                 0
+done
+
+logger -t factory-defaults "复核完成（net 事件 $INTERFACE/$ACTION）：IPv6 全关 / br-iptv+iptv 接口 / Querier / STP 关闭" 2>/dev/null || :
+exit 0

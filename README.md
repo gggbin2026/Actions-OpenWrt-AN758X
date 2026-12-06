@@ -75,6 +75,36 @@ publish。`profile=all` **已停用**，选了会直接在配置校验处 `::err
 集客 AC 控制器（`luci-app-gecoosac` 中文版）**只装在 040G-MD**，密码 `admin`，
 只管刷了集客固件的第三方 AP；5585F-CT 自带 WiFi 走原生无线，不受它管。
 
+### 出厂默认持续生效 + 插件自动同步最新版（v39，2026-12-06）
+
+用户反馈三件事：**委派 IPv6 前缀等 IPv6 都没关**；**`br-iptv` 网桥没建**、
+两个 `pon0.2208/.3801` VLAN 有了却没加入桥、接口处也没建 IPTV 接口；
+**仪表盘显示还是不正常**，并问「是不是没用最新版本」，要求「下次编译都要
+先同步最新版本编入固件」。
+
+**线上核验**：`main` 已是 v38 完整态（workflow 3024 行与本地逐行一致、
+`7581-38-清单.txt` 在位），12-06 16:07 的 run `47615683637` **success** 并发布
+`fw-bundle-20261206-160738`。所以三个问题都不是漏传文件。
+
+| 问题 | 真因 | v39 修法 |
+|---|---|---|
+| IPv6 没关 | uci-defaults 只在**首次开机**跑一次；sysupgrade 勾「保留配置」时旧 `/etc/config` 盖回来、已执行标记也在 → 整批不跑。而 `zz-ipv6-off` 的 **enable 本身写在 uci-defaults 里**，所以开机复核服务也没起来（脚本写了却没生效） | 新增 `hotplug.d/net/98-factory-defaults`：目录扫描、不需 enable/rc.d 链接，任何 net 事件都复核 `ipv6-off-apply` + `iptv-vlan-apply`；uci-defaults 里再补 enable + 直接建 rc.d 链接双保险 |
+| br-iptv 没建 | ① `99-zz-iptv-vlan` 用 `/sys/class/net/pon0` 存在与否门控整段，uci-defaults 跑得太早、XPON 驱动还没 probe → 全跳过（`pon0` 名字本身是对的，官方教程/DTS 已确认）② 旧脚本 `if uci get network.iptv` 存在就**整个跳过**，不再检查桥与两个 VLAN device → 正是「两个 VLAN 有、桥却没有」 | 抽成共用库 `usr/sbin/iptv-vlan-apply`：无条件写 UCI、**逐项幂等补全**（缺哪个补哪个），明确 `br_iptv.ports` 含两个 VLAN、`network.iptv.device=br-iptv`、zone `iptv`；去掉两处门控 |
+| 仪表盘不正常 | **判断对了**：v35~v38 一直锁 `luci-app-vantage v1.1.1`（11 月初），上游已到 **v1.3.1**（12-04），中间 5 个正式版。而且旧做法是拿 `v1.1.1` 的 CSS/JS **全文覆盖**，直接升级会把新版功能样式冲掉 | `diy-part1.sh` 每次编译自动解析上游最新稳定 tag（`git ls-remote --tags --refs` → `sort -V | tail -1`），失败回退 `v1.3.1`，可用 `VT_TAG=vX.Y.Z` 锁定；兼容层改成**纯补丁片段追加**（`argon-fix.css` / `css-fallback.js`），上游全文一个字节不覆盖 |
+
+**「每次编译先同步最新版本」怎么落地**：
+1. `diy-part1.sh` 里绝大多数第三方包本就用 `main`/`master` 分支 clone →
+   每次编译自动跟随上游尖端（PassWall、Homebox、rtp2httpd 等都属此类）。
+2. 锁 tag 的统计界面改成自动解析最新 tag；集客 AC `V2.2.20251015` 经比对
+   **已是最新**，不用动。
+3. `scripts/check-upstream.sh` 新增「第三方插件版本比对」层，编译前固定动作，
+   输出各仓库最新 tag 与本仓模式；结论写进当次交付说明。
+4. 固件源码 `pbs05/ponwrt@master` 本身就是每轮 `--depth=1` 现拉，官方内核/
+   无线修复自动跟随（这一层一直如此）。
+
+已刷机不想重编：`sh tools/出厂默认_现机修复.sh`（SSH 整段粘贴，不 reload
+network、不断 SSH）。刷机**别勾「保留配置」**，否则旧 `/etc/config` 还会盖回来。
+
 ### 界面显示核验与单机型下载页文案修复（v38，2026-12-06）
 
 用户反馈「上次那个界面显示跟实际不一样」。逐文件核验结论：

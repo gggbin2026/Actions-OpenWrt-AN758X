@@ -1230,44 +1230,86 @@ jobs:
               fi
 
               # ---------------------------------------------------------
-              # ★ v35 新增（全部非阻断：只发 warning，绝不 exit 1）
-              #   ① ARGON 主题 + Vantage 统计界面（不要主题外壳）
-              #   ② 网页终端 ttyd「无法连接」修复
-              #   ③ rtp2httpd 启动链补强（删 option verbose）
-              #   只查 configs/ / files/ / custom/ / tools/，不碰仓库根散文件。
+              # ★ v39 核查（全部非阻断：只发 warning，绝不 exit 1）
+              #   ① ARGON 主题 + Vantage 统计界面，且**自动跟随上游最新 tag**
+              #   ② 兼容层改成纯补丁片段追加，不再覆盖上游全文
+              #   ③ IPv6 全关 / br-iptv+iptv 接口有「持续生效」兜底
+              #   ④ 网页终端 ttyd / rtp2httpd 启动链 / 主题 fallback（沿用 v35）
+              #   只查 configs/ / files/ / custom/ / diy-part1.sh，不碰仓库根散文件。
               # ---------------------------------------------------------
-              V35_WARN=""
-              for f in custom/vantage/app.css custom/vantage/overview.js \
-                       custom/vantage/firewall.js \
+              V39_WARN=""
+              for f in custom/vantage/argon-fix.css custom/vantage/css-fallback.js \
+                       diy-part1.sh \
+                       files/usr/sbin/ipv6-off-apply \
+                       files/usr/sbin/iptv-vlan-apply \
+                       files/etc/hotplug.d/net/98-factory-defaults \
+                       files/etc/init.d/zz-ipv6-off \
+                       files/etc/init.d/zz-iptv-vlan \
+                       files/etc/uci-defaults/99-zzz-ipv6-off \
+                       files/etc/uci-defaults/99-zz-iptv-vlan \
                        files/etc/config/ttyd \
-                       tools/终端_现机修复.sh; do
-                [ -f "$f" ] || V35_WARN="$V35_WARN 缺:$f"
+                       tools/终端_现机修复.sh \
+                       tools/出厂默认_现机修复.sh; do
+                [ -f "$f" ] || V39_WARN="$V39_WARN 缺:$f"
               done
-              grep -qF 'VT_ARGON_FIX_V2' custom/vantage/app.css 2>/dev/null \
-                || V35_WARN="$V35_WARN app.css:缺V2兼容层"
-              for kw in 'VT_CSS_FALLBACK_V2'; do
-                for f in custom/vantage/overview.js custom/vantage/firewall.js; do
-                  grep -qF "$kw" "$f" 2>/dev/null || V35_WARN="$V35_WARN $f:缺$kw"
-                done
+              grep -qF 'VT_ARGON_FIX_V3' custom/vantage/argon-fix.css 2>/dev/null \
+                || V39_WARN="$V39_WARN argon-fix.css:缺V3兼容层"
+              grep -qF 'VT_CSS_FALLBACK_V3' custom/vantage/css-fallback.js 2>/dev/null \
+                || V39_WARN="$V39_WARN css-fallback.js:缺V3加载兜底"
+              # 自动跟随最新版：必须能找到 ls-remote 解析与回退基准
+              grep -qF 'git ls-remote --tags --refs' diy-part1.sh 2>/dev/null \
+                || V39_WARN="$V39_WARN diy:缺最新tag自动解析"
+              grep -qF "VT_TAG_FALLBACK='v1.3.1'" diy-part1.sh 2>/dev/null \
+                || V39_WARN="$V39_WARN diy:缺回退基准"
+              # 补丁必须是「追加」而不是「整文件覆盖」
+              grep -qF 'cat "$CSS_PATCH" >>' diy-part1.sh 2>/dev/null \
+                || V39_WARN="$V39_WARN diy:兼容层不是追加式"
+              # IPv6：三个开关（含委派前缀 / 源路由）都要显式写 0
+              for kw in "u_set \"network.\$sec.ipv6\" '0'" \
+                        "u_set \"network.\$sec.delegate\" '0'" \
+                        "u_set \"network.\$sec.sourcefilter\" '0'"; do
+                grep -qF "$kw" files/usr/sbin/ipv6-off-apply 2>/dev/null \
+                  || V39_WARN="$V39_WARN ipv6库:缺$kw"
               done
+              grep -qF '2h' files/usr/sbin/ipv6-off-apply 2>/dev/null \
+                || V39_WARN="$V39_WARN ipv6库:缺租期2h"
+              # 持续生效兜底：hotplug 目录扫描（不依赖 uci-defaults / rc.d 链接）
+              grep -qF '/usr/sbin/ipv6-off-apply' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
+                || V39_WARN="$V39_WARN hotplug:缺IPv6复核"
+              grep -qF '/usr/sbin/iptv-vlan-apply' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
+                || V39_WARN="$V39_WARN hotplug:缺IPTV复核"
+              # IPTV：桥必须含两个 VLAN 端口、iptv 接口 device 必须是 br-iptv
+              grep -qF 'u_add "network.br_iptv.ports"' files/usr/sbin/iptv-vlan-apply 2>/dev/null \
+                || V39_WARN="$V39_WARN iptv库:未把VLAN加入桥"
+              grep -qF 'u_set network.iptv.device "$BR"' files/usr/sbin/iptv-vlan-apply 2>/dev/null \
+                || V39_WARN="$V39_WARN iptv库:接口未指向br-iptv"
+              grep -qF 'network.iptv=interface' files/usr/sbin/iptv-vlan-apply 2>/dev/null \
+                || V39_WARN="$V39_WARN iptv库:未建iptv接口"
+              # 旧版两个致命门控必须已移除
+              if grep -qF 'if [ ! -d "/sys/class/net/${PON_DEV}" ]' files/etc/uci-defaults/99-zz-iptv-vlan 2>/dev/null; then
+                V39_WARN="$V39_WARN iptv首启:仍被sysfs探测门控"
+              fi
+              if grep -qF 'network.iptv 已存在，保留用户配置不覆盖' files/etc/uci-defaults/99-zz-iptv-vlan 2>/dev/null; then
+                V39_WARN="$V39_WARN iptv首启:仍有跳过整段的旧判断"
+              fi
+              # ttyd（v35 沿用）
               for kw in "option enable '1'" "option port '7681'" "option command '/bin/login'"; do
                 grep -qF "$kw" files/etc/config/ttyd 2>/dev/null \
-                  || V35_WARN="$V35_WARN ttyd配置:缺$kw"
+                  || V39_WARN="$V39_WARN ttyd配置:缺$kw"
               done
-              # 出厂 ttyd 不写 interface（监听 0.0.0.0），否则 iframe 用
-              # window.location.hostname 连不上；防火墙由 boot 脚本限定 LAN
-              grep -qE '^[[:space:]]*option interface' files/etc/config/ttyd 2>/dev/null \
-                && V35_WARN="$V35_WARN ttyd配置:残留interface绑定"
+              if grep -qE '^[[:space:]]*option interface' files/etc/config/ttyd 2>/dev/null; then
+                V39_WARN="$V39_WARN ttyd配置:残留interface绑定"
+              fi
               grep -qF 'ttyd' files/etc/uci-defaults/99-zzz-services-boot 2>/dev/null \
-                || V35_WARN="$V35_WARN boot:缺ttyd段"
+                || V39_WARN="$V39_WARN boot:缺ttyd段"
               grep -qF 'uci -q delete rtp2httpd.@rtp2httpd[0].verbose' files/etc/uci-defaults/99-zzz-services-boot 2>/dev/null \
-                || V35_WARN="$V35_WARN boot:未删option_verbose"
+                || V39_WARN="$V39_WARN boot:未删option_verbose"
               grep -qF '/luci-static/argon' files/etc/uci-defaults/99-zz-theme-fallback 2>/dev/null \
-                || V35_WARN="$V35_WARN theme-fallback:非Argon口径"
-              if [ -n "$V35_WARN" ]; then
-                echo "::warning::v35 核查有缺项:$V35_WARN（仅提示，不阻断编译）"
+                || V39_WARN="$V39_WARN theme-fallback:非Argon口径"
+              if [ -n "$V39_WARN" ]; then
+                echo "::warning::v39 核查有缺项:$V39_WARN（仅提示，不阻断编译）"
               else
-                echo "✅ v35 齐备：ARGON 主题 + Vantage 统计界面(V2 兼容层) / ttyd 出厂全字段+开机自启 / rtp2httpd 删 verbose"
+                echo "✅ v39 齐备：Vantage 自动同步最新 tag + V3 追加式兼容层 / IPv6 含源路由全关且持续复核 / br-iptv+iptv 接口逐项补全 / ttyd 与 rtp2httpd 启动链"
               fi
             fi
           fi

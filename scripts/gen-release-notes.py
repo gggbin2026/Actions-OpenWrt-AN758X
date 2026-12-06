@@ -176,7 +176,9 @@ rows = [
      ' + `clock_hourcycle=h23`（24 小时制）。LuCI「系统 → 系统」时间区可见'),
     ('IPv6', '**全关**：内核栈未编；启用 IPv6 / 委派 IPv6 前缀 / '
      '**IPv6 源路由 `sourcefilter`** / RA / DHCPv6 / NDP / ULA 前缀 / '
-     '默认 DUID / WAN6 与 IPv6 隧道接口全部关闭，并由开机服务逐次复核'),
+     '默认 DUID / WAN6 与 IPv6 隧道接口全部关闭。v39 起由 '
+     '`hotplug.d/net/98-factory-defaults` 在每次 net 事件复核，'
+     '不再只靠 uci-defaults 跑一次（保留配置升级也不会复活）'),
     ('DHCP 租期', '`2h`（LuCI「网络 → 接口 → LAN → DHCP 服务器 → 常规设置 → 租期」）'),
     ('双频无线同步', '「**网络 → 双频同步设置**」：一处填 SSID / 密码 / 加密，'
      '2.4G + 5G 所有无线接口同时生效；可填 5G 后缀实现分开命名。'
@@ -185,8 +187,10 @@ rows = [
      '系统仅 `dnsmasq` 发 DHCP + 缓存，不配上游'),
     ('主题 / 语言', '**ARGON**（v35 换回上游同款，feed 自带）/ 简体中文；'
      'Bootstrap 保留作 fallback；Vantage 主题外壳不编'),
-    ('统计界面', '**`luci-app-vantage`**（v35 恢复）：只要统计结果及界面，'
-     '与主题是两个独立包；已带 `VT_ARGON_FIX_V2` 兼容层，ARGON 下不遮挡/不裁切'),
+    ('统计界面', '**`luci-app-vantage` 自动同步上游最新稳定版**（v39 起每次编译解析 '
+     '最新 tag，当前基线 `v1.3.1`；v35~v38 锁的 `v1.1.1` 已落后 5 个正式版）。'
+     '只要统计结果及界面，与主题是两个独立包；`VT_ARGON_FIX_V3` / '
+     '`VT_CSS_FALLBACK_V3` 以纯补丁追加，上游全文不被覆盖，ARGON 下不遮挡/不裁切'),
     ('网页终端', '**`ttyd` :7681 已修「无法连接」**：出厂 `enable=1` / `port=7681` / '
      '`command=/bin/login` / **不写 interface**（监听 0.0.0.0），'
      '`firewall.ttyd_lan` 只放行 LAN；开机 enable+restart'),
@@ -201,9 +205,10 @@ rows = [
     ('igmpproxy', '**已整组移除**（`igmpproxy` / `luci-app-igmpproxy` 不编入）：'
      '它会与 `rtp2httpd` 抢 IGMP 加入。组播订阅由 rtp2httpd 自己完成；'
      '只留 `omcproxy`（luci-app-onu 硬依赖，默认不自动启用）'),
-    ('IPTV VLAN（v34）', '`pon0.2208` + `pon0.3801`（802.1Q）→ 桥 **`br-iptv`** → '
-     '`network.iptv`（`proto none`）→ zone `iptv`（input ACCEPT / forward REJECT）；'
-     '两个 VID 合并二层广播域，串流时拆成两个桥'),
+    ('IPTV VLAN（v39）', '`pon0.2208` + `pon0.3801`（802.1Q）→ 桥 **`br-iptv`** '
+     '（两个 VLAN 都加入 ports）→ 接口 **`IPTV`**（`device=br-iptv` / `proto none`）'
+     '→ zone `iptv`（input ACCEPT / forward REJECT）。v39 逐项幂等补全，'
+     '去掉「sysfs 探测门控」与「iptv 存在就整段跳过」两个导致桥建不出来的旧判断'),
     ('IGMP Querier（v34）', '所有 bridge device `multicast_querier=1` + '
      '`query_interval=6000`（60s）；sysfs 补桥自身 `multicast_router=2`。'
      'Snooping 无 Querier 时 MDB 约 125s 老化，IPTV 两分钟断流'),

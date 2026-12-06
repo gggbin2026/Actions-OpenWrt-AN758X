@@ -177,6 +177,42 @@ else
   fi
 fi
 
+# ---- 4.5) 第三方插件版本层（v39 新增，用户「每次编译都要先同步最新版本」） ----
+#   diy-part1.sh 里绝大多数第三方包用 main/master 分支 clone → 每次编译
+#   自动跟随上游尖端；少数锁 tag 的（统计界面 / 集客 AC / mosdns）要单独看。
+#   本层只读、永远 exit 0，失败（限流/离线）只提示，不阻断任何后续动作。
+if [ "${SKIP_THIRDPARTY:-0}" != "1" ]; then
+  log ""
+  log "== 第三方插件版本比对（编译前固定动作） =="
+  log "  说明：clone 用 main/master 分支的插件，每次编译自动跟随上游最新提交；"
+  log "        锁 tag 的插件需比对最新 tag，落后则由 diy 的 VT_TAG 自动升级或人工判断。"
+  TP_LIST="anothaDev/luci-theme-vantage|统计界面app|tag|自动(v39 VT_TAG)
+openwrt-fork/openwrt-gecoosac|集客AC(仅040G-MD)|tag|锁V2.2.20251015
+stackia/rtp2httpd|组播转单播|tag|分支跟随
+selfcan/luci-app-homebox|内网测速|tag|分支跟随
+Openwrt-Passwall/openwrt-passwall|PassWall|tag|分支跟随
+sirpdboy/netspeedtest|测速源|tag|分支跟随"
+  printf '%s\n' "$TP_LIST" | while IFS='|' read -r repo name kind mode; do
+    [ -n "$repo" ] || continue
+    latest="$(git ls-remote --tags --refs "https://github.com/$repo" 2>/dev/null \
+      | awk -F/ '{print $NF}' \
+      | grep -E '^(v|V)?[0-9]+\.[0-9]+' \
+      | sort -V | tail -1)"
+    if [ -z "$latest" ]; then
+      log "  [版本] $name ($repo)：查不到 tag（可能只用分支）+ 模式=$mode"
+    else
+      log "  [版本] $name ($repo)：最新 tag = $latest | 本仓=$mode"
+    fi
+  done
+  log "  ★ 统计界面 luci-app-vantage：v39 起 diy 每次自动解析最新稳定 tag"
+  log "    （git ls-remote --tags --refs → sort -V | tail -1），失败回退 v1.3.1；"
+  log "    日志 #16 会打印「第三方插件已同步最新版本: ... vX.Y.Z」。"
+  log "    兼容层改为纯补丁追加，升版本不会把上游新 CSS/JS 覆盖降级。"
+  log "  ★ 想锁定版本：Run workflow 里设 VT_TAG=vX.Y.Z 环境变量即可。"
+else
+  log "== 第三方插件版本层：已按 SKIP_THIRDPARTY=1 跳过 =="
+fi
+
 # ---- 5) 判定原则（每次比对后照这个做） --------------------------------
 log ""
 log "== 判定原则 =="
@@ -203,6 +239,10 @@ log "         通用包只有 en7581_npu_*.bin，文件名不匹配会让 NPU pr
 log "       · 先跑 Warm Build Cache（SOURCE_SLUG 变 → 工具链缓存全失效）"
 log "       · WED 是 opt-in 内核符号，且会失去 WiFi AQL，默认**不要开**"
 log "     所以「看到补丁」≠「换源码」；除非明确要尝鲜并接受冷编，否则保持现状。"
+log "  ⑥ 第三方插件版本层（v39 新增）：clone 用 main/master 的插件每次编译"
+log "     自动跟随上游尖端；锁 tag 的（统计界面 / 集客 AC）在这一层比对。"
+log "     统计界面已改为自动解析最新稳定 tag + 追加式补丁，不再因升版本降级。"
+log "     ★ 每次编译前跑本脚本，把「同步到哪个版本」写进当次交付说明。"
 log ""
 log "== 完成（只读，未修改任何文件，exit 0）=="
 

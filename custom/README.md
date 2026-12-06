@@ -1,51 +1,67 @@
-# custom/ —— 反复编译使用的静态覆盖文件
+# custom/ —— 编译期静态覆盖层（反复编译逐字节可复现）
 
-这个目录放的是**固件每次编译都要用的成品文件**，不再是 `diy-part1.sh` 里
-用 heredoc / sed 现场拼出来的字符串。编译期由 `diy-part1.sh` 整体 `cp` 覆盖
-到对应包源码，因此：上游版本锁死后每次编译结果逐字节一致；上游改版不会让
-「按内容替换」静默失效；文件可直接在仓库里 diff / review / 回滚。
+## 为什么不用 `files/`
 
-| 文件 | 覆盖到 | 作用 |
+`files/` 是两台机型共用的 rootfs 覆盖层；而集客 AC 只有 040G-MD 装、Vantage
+统计 app 是编译期拷进包源码的。放 `files/` 会在 5585F-CT 留下孤儿 controller，
+所以这些**编译期按机型 `cp` 的成品文件**统一放 `custom/`。
+
+## 目录
+
+```
+custom/
+├── vantage/
+│   ├── argon-fix.css      ARGON 主题 × Vantage 统计界面布局兼容层（纯补丁片段）
+│   └── css-fallback.js    constructable stylesheet 不支持时的 CSS 加载兜底
+└── gecoosac/
+    └── gecoosac.lua       集客 AC 中文菜单（把 "Control" 包进 _("Control")）
+```
+
+## ★ v39 重要变化：只放补丁，不再放上游全文
+
+v35~v38 这里放的是 **上游 v1.1.1 的 app.css / overview.js / firewall.js 全文
++ V2 补丁**，`diy-part1.sh` 用 `cp` 整文件覆盖包源码。用户 2026-12-06 要求
+「下次编译都要先同步最新版本编入固件」，核查发现上游已到 **v1.3.1**
+（v1.1.1 之后还有 5 个正式版）。整文件覆盖会直接把新版 CSS/JS 降级：
+
+| 文件 | v1.1.1 | v1.3.1 |
 |---|---|---|
-| `vantage/app.css` | `luci-app-vantage/htdocs/luci-static/resources/vantage/app.css` | 上游 v1.1.1 全文 + **`VT_ARGON_FIX_V2`**（撤销 ARGON 强加的 flex 布局 / 标题条 / 卡片裁切） |
-| `vantage/overview.js` | `.../resources/view/vantage/overview.js` | 上游全文 + **`VT_CSS_FALLBACK_V2`**（`adoptedStyleSheets` 不可用时退回普通 `<style>`） |
-| `vantage/firewall.js` | `.../resources/view/vantage/firewall.js` | 同上（防火墙概览页共用同一份 CSS） |
-| `gecoosac/gecoosac.lua` | `luci-app-gecoosac/luasrc/controller/gecoosac.lua` | 上游全文 + `_("Control")`（菜单「管控」汉化，仅 040G-MD） |
+| `app.css` | 124321 B | 134832 B |
+| `overview.js` | 281174 B | 370829 B |
 
-## v35 变更（2026-12-05）
+所以改成：
+- `diy-part1.sh` 每次编译 **自动解析上游最新稳定 tag**（`git ls-remote
+  --tags --refs` → `sort -V | tail -1`，排除 test/beta/rc），失败回退
+  `v1.3.1`；可用环境变量 `VT_TAG=vX.Y.Z` 锁定。
+- 兼容层改成**纯补丁片段**，用 `cat >>` 追加到当次 clone 的上游文件末尾，
+  `VT_ARGON_FIX_V3` / `VT_CSS_FALLBACK_V3` marker 防重复追加。
+- **上游全文一个字节都不覆盖**：升版本不会丢新功能，补丁又是仓库静态文件，
+  反复编译逐字节一致。
 
-用户明确：**Vantage 主题外壳不要了**，换回上游仓库的 **ARGON 主题**；
-「加这个 vantage 什么的那统计界面就行，只看统计结果及界面」。
+> 旧的三份上游全文若还留在仓库（v35~v38 传过），用增量包里的
+> `清理旧覆盖层.sh` 删掉（全量包已是精简后状态）；不删也不影响编译，
+> `diy-part1.sh` 已不引用它们。
 
-所以 `luci-theme-argon=y`（PonWrt feed 自带，无需 clone），
-`luci-app-vantage` + 中文包单独启用 —— 这正是 v21~v24 的组合，
-而 **ARGON 与统计界面的 CSS 会打架**：
+## 补丁为什么仍然需要（v1.3.1 实测）
 
-| 来源 | 规则 | 后果 |
-|---|---|---|
-| ARGON `admin.css:429` | `#view > div:first-child:not(.cbi-map, .Dashboard) { display:flex; flex-direction:column; gap:1rem }`，特异性 (1,2,1) | 把统计界面根 `#vt-app` 强制 flex 化，app 自己的 `.vt-app` (0,1,0) 赢不了 → 卡片错位、重叠、右侧裁切 |
-| ARGON `base.css:619/628` | 全局 `h2/h3` 带 padding / 背景 / 圆角 / `width:100%` | 分组标题变成标题条，压住文字 |
-| 上游 `loadCss()` | 只用 `document.adoptedStyleSheets` | 浏览器不支持时**整个统计界面没有样式**，只剩 ARGON → 看起来像错乱 |
+- `ARGON admin.css` 的 `#view > div:first-child:not(.cbi-map, .Dashboard)`
+  （特异性 1,2,1）把 `#vt-app` 强制 `display:flex` + `gap:1rem`；上游 app
+  自己的 `.vt-app` (0,1,0) 与 `:where()` (0,0,0) 赢不了 → 错位 / 压字 /
+  右侧裁切。`argon-fix.css` 全用 `#vt-app`（ID）+ `!important` 撤销，
+  与主题版本、CSS 加载顺序、`:has()` 支持无关。
+- 上游 v1.1.1 **和 v1.3.1** 的 `loadCss()` 都只在
+  `('adoptedStyleSheets' in document)` 时注入 CSS，否则直接 `return` →
+  老 WebView 下整页无样式。`css-fallback.js` 独立注入普通 `<style>`，
+  不改动上游函数，任何版本都安全。
 
-因此 **v24 的三件套整套恢复**（v25 曾删除）：V2 全部用 `#vt-app`（ID）
-+ `!important`，与主题版本、CSS 加载顺序、`:has()` 支持无关；JS 加
-`<style>` 兜底。`custom/vantage/` 一个文件都不能漏 —— diy 里是硬校验。
+## 其余补丁仍在 `diy-part1.sh` 里按内容匹配
 
-> 主题外壳本身（`custom/` 里没有）：ARGON 来自 feed，包自带 uci-defaults
-> 注册 `luci.themes` 与 `mediaurlbase`；`99-zz-theme-fallback` 负责
-> 「保留配置」升级时把失效指向自愈到 ARGON → Bootstrap。
+taskplan 的 init.d 顶层修复、init.d 裸绝对路径 source 容错、po 目录改名等
+要跟着上游 main/tag 漂移，整文件替换反而会在上游改版后编出坏包，这类是
+「通用修复」不是「成品文件」，不静态化。
 
-## 维护规则
+## 硬校验
 
-1. 上游锁的是 **v1.1.1 tag**（anothaDev/luci-theme-vantage，只取
-   `luci-app-vantage` 目录）/ **V2.2.20251015 tag**（集客 AC），不会自动漂移；
-   升级上游版本时先更新这里的原文、重新打 marker，再改 diy 的 tag。
-2. `diy-part1.sh` 对静态文件做「存在 + marker」硬校验，缺一个就在 #16
-   几分钟内 `exit 1`，不会等 1.5 小时才编出一个没修复的固件。
-3. **不要**把这里的文件再塞进 `files/`：`files/` 是两台机型共用的 rootfs
-   覆盖层，而 gecoosac 只有 040G-MD 装，放进去会在 5585F-CT 留下孤儿文件；
-   Vantage 统计界面的 CSS 属于**包源码**，必须在编译期覆盖。
-4. 主题现机应急用 `tools/主题_现机切换.sh {status|argon|bootstrap}`；
-   网页终端现机修复用 `tools/终端_现机修复.sh`。
-5. 已刷机且 CSS 仍遮挡时，清 `/tmp/luci-*`、重启 rpcd，浏览器
-   **Ctrl+F5 或开无痕窗口**（LuCI 用 `?v=` 缓存了旧 CSS）。
+`diy-part1.sh` 对每个补丁文件做「存在 + marker」检查，缺一个在 #16 几分钟内
+`exit 1`，不会等 1.5 小时编出个没修复的固件。workflow 的 v39 核查段再
+做一遍非阻断反查（只发 `::warning::`），避免 #37/#38/#50 那类误伤。

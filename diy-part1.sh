@@ -606,103 +606,132 @@ if [ "$ADD_HOMEBOX" = "true" ]; then
   fi
 fi
 
-# --- 主题 / 统计界面（v35：ARGON 主题 + Vantage 统计 app）--------------------
-# 上游 anothaDev/luci-theme-vantage v1.1.1 同一个仓库提供三个包：
-#   luci-theme-vantage      → 主题外壳（侧边栏/登录页/Ctrl+K/明暗）  ❌ v35 明确不装
-#   luci-app-vantage        → 实时网络统计界面/仪表盘 app            ✅ v35 只装它
+# --- 主题 / 统计界面（v39：ARGON 主题 + Vantage 统计 app，自动跟随最新）------
+# 上游 anothaDev/luci-theme-vantage 同一个仓库提供三个包：
+#   luci-theme-vantage      → 主题外壳（侧边栏/登录页/Ctrl+K/明暗）  ❌ 明确不装
+#   luci-app-vantage        → 实时网络统计界面/仪表盘 app            ✅ 只装它
 #   luci-app-vantage-aps    → 配对其它 AP 的扩展                      ❌ 不装
 #
-# ★ 用户 2026-12-05 明确：Vantage **主题不要了**，换回上游仓库那个 ARGON 主题；
-#   「加这个 vantage 什么的那统计界面就行，只看统计结果及界面」。
-#   → 主题符号 CONFIG_PACKAGE_luci-theme-argon=y 走 PonWrt feeds（上游
-#     qwe-qaq 的 configs 也是直接 =y、diy 里无 argon clone，证明 feed 自带），
-#     本文件不需要为 ARGON clone 任何东西。
-#   → 统计 app 仍从 anothaDev 仓库拷 luci-app-vantage 一个目录，锁 v1.1.1。
+# ★ 用户 2026-12-06 明确要求：「下次编译，都要先同步最新版本编入到固件里来」。
+#   核查实锤：v35~v38 一直锁 **v1.1.1**（2026-11 初），而上游客已到
+#   **v1.3.1**（2026-12-04，期间 v1.2.0 / 1.2.1 / 1.2.2 / 1.2.3 / 1.3.0
+#   共 5 个正式版 + 大量修复）。用户怀疑「仪表盘显示还是不正常，是没用
+#   最新版本导致的吗」—— 判断正确，版本落后是主因之一。
 #
-# ⚠ 这正是 v21~v24 的组合，而 ARGON 与 app 的 CSS 会打架：
-#   ARGON admin.css:429 用 ID+伪类把仪表盘根 #vt-app 强制 flex 化（特异性
-#   (1,2,1)），app 自己的 .vt-app (0,1,0) 完全赢不了 → 卡片错位、标题压字、
-#   右侧裁切；ARGON base.css 的全局 h2/h3 标题条再把内容往下推。
-#   ★ 所以 v35 把 v24 的静态兼容层整套恢复（custom/vantage/ 三件套）：
-#       · app.css 末尾 VT_ARGON_FIX_V2：全部用 #vt-app（ID）+ !important
-#         撤销 flex/标题条/裁切，与主题版本、CSS 加载顺序、:has() 支持无关
-#       · overview.js / firewall.js 的 VT_CSS_FALLBACK_V2：上游只用
-#         document.adoptedStyleSheets 注入 CSS，浏览器不支持时整个统计界面
-#         没有样式（只剩 ARGON，看起来像错乱）；现在自动退回普通 <style>
-#     静态文件整体 cp 覆盖包源码，反复编译逐字节相同，不再 heredoc/sed 现场拼。
+# ★ v39 两条改造：
+#   ① VT_TAG 每次编译自动解析上游最新稳定 tag（git ls-remote，排除
+#      test/beta/rc），失败才回退到 VT_TAG_FALLBACK。可用 workflow 环境变量
+#      VT_TAG=v1.3.1 强制锁定（上游新版万一炸了，一键回退）。
+#      日志会打印「本次 tag / 最新 tag」，每次编译都能看到同步结果。
+#   ② 兼容层从「整文件覆盖」改成「纯补丁片段追加」。
+#      旧做法 custom/vantage/app.css 是 **v1.1.1 全文 + V2 补丁**，
+#      直接 cp 会把新版 CSS/JS 全量降级（v1.3.1 的 app.css 134832 B、
+#      overview.js 370829 B，比 v1.1.1 大 10KB / 90KB），新版功能样式
+#      全丢，反而更乱。现在只 cat >> 追加补丁，上游任何版本都不被覆盖，
+#      且补丁是仓库静态文件、反复编译逐字节可复现（满足「文件放仓库」）。
 #
-# ⚠ Argon 主题包自带 uci-defaults 会注册 luci.themes.Argon 并设
-#   luci.main.mediaurlbase=/luci-static/argon。跨版本「保留配置」升级时旧
-#   /etc/config/luci 可能还指向已删除的 /luci-static/vantage → 白屏，
-#   由 files/etc/uci-defaults/99-zz-theme-fallback 自愈（v35 已改 Argon 口径）。
+# ⚠ 上游 v1.1.1 → v1.3.1 的 loadCss() 都只在 adoptedStyleSheets 可用时
+#   注入 CSS，否则直接 return → 老 WebView 下整页无样式。V3 兜底补丁
+#   不改动上游函数，独立注入普通 <style>，任何版本都安全。
+#   ARGON admin.css 的 `#view > div:first-child:not(...)` 强制 flex 也仍在，
+#   V3 CSS 补丁（#vt-app + !important）继续需要。
+#
+# ⚠ Argon 主题包自带 uci-defaults 会设 mediaurlbase；「保留配置」升级时
+#   旧值可能指向已删除的 /luci-static/vantage → 白屏，由
+#   files/etc/uci-defaults/99-zz-theme-fallback 自愈（ARGON 口径）。
 # ------------------------------------------------------------------------
 
-# ① Vantage 主题外壳：v35 停用。整段保留只为可逆，false 时一行都不执行。
+VT_REPO='https://github.com/anothaDev/luci-theme-vantage'
+VT_TAG_FALLBACK='v1.3.1'
+if [ -z "${VT_TAG:-}" ]; then
+  VT_TAG="$(git ls-remote --tags --refs "$VT_REPO" 2>/dev/null \
+    | awk -F/ '{print $NF}' \
+    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+    | sort -V | tail -1)"
+  if [ -n "$VT_TAG" ]; then
+    echo "✅ 第三方插件已同步最新版本: luci-app-vantage $VT_TAG（$VT_REPO）"
+  else
+    VT_TAG="$VT_TAG_FALLBACK"
+    echo "::warning::查上游最新 tag 失败（网络/限流），回退到已验证版本 $VT_TAG；本次不阻断编译"
+  fi
+else
+  echo "ℹ VT_TAG 由环境变量锁定为 $VT_TAG（不同步最新版）"
+fi
+echo "   回退基准: $VT_TAG_FALLBACK  |  本次生效: $VT_TAG"
+
+# ① Vantage 主题外壳：停用。整段保留只为可逆，false 时一行都不执行。
 if [ "$ADD_VANTAGE_THEME" = "true" ]; then
-  echo "::warning::ADD_VANTAGE_THEME 被打开 —— v35 用 ARGON 主题，不要 Vantage 主题外壳"
+  echo "::warning::ADD_VANTAGE_THEME 被打开 —— 本版用 ARGON 主题，不要 Vantage 主题外壳"
   VT_TMP="$(mktemp -d)/vantage-theme"
-  if ! clone https://github.com/anothaDev/luci-theme-vantage "$VT_TMP" v1.1.1 \
+  if ! clone "$VT_REPO" "$VT_TMP" "$VT_TAG" \
      || [ ! -f "$VT_TMP/luci-theme-vantage/Makefile" ]; then
-    echo "::error::luci-theme-vantage v1.1.1 拉取失败或结构变化"
+    echo "::error::luci-theme-vantage $VT_TAG 拉取失败或结构变化"
     exit 1
   fi
   VT_SRC="$VT_TMP/luci-theme-vantage"
   for f in Makefile \
            root/etc/uci-defaults/30_luci-theme-vantage \
            po/zh_Hans/vantage-theme.po; do
-    [ -f "$VT_SRC/$f" ] || { echo "::error::luci-theme-vantage v1.1.1 缺 $f"; exit 1; }
+    [ -f "$VT_SRC/$f" ] || { echo "::error::luci-theme-vantage $VT_TAG 缺 $f"; exit 1; }
   done
   rm -rf "$PKG_DIR/luci-theme-vantage"
   cp -a "$VT_SRC" "$PKG_DIR/luci-theme-vantage"
-  echo "✅ 已拷贝: luci-theme-vantage v1.1.1（可逆开关，v35 默认不走这里）"
+  echo "✅ 已拷贝: luci-theme-vantage $VT_TAG（可逆开关，默认不走这里）"
   rm -rf "$VT_TMP"
 fi
 
-# ② Vantage 统计界面 app —— v35 唯一启用的那个包
-# 上游自带 po/zh_Hans/vantage.po（完整简体中文），luci.mk 据此生成
-#   luci-i18n-vantage-zh-cn（LUCI_LC_ALIAS.zh_Hans=zh-cn）。
+# ② Vantage 统计界面 app —— 唯一启用的那个包
+# 上游自带 po/zh_Hans/vantage.po → luci-i18n-vantage-zh-cn。
 # 依赖已核对底座 pbs05/ponwrt master：rpcd / rpcd-mod-ucode /
-#   ucode-mod-{fs,uci,ubus,rtnl,nl80211} 全部真实存在。
+#   ucode-mod-{fs,uci,ubus,rtnl,nl80211} 全部真实存在（v1.3.1 Makefile 亦含）。
 if [ "$ADD_VANTAGE" = "true" ]; then
   VT_TMP="$(mktemp -d)/vantage"
-  if clone https://github.com/anothaDev/luci-theme-vantage "$VT_TMP" v1.1.1 \
+  if clone "$VT_REPO" "$VT_TMP" "$VT_TAG" \
      && [ -f "$VT_TMP/luci-app-vantage/Makefile" ]; then
     VT_MK="$VT_TMP/luci-app-vantage/Makefile"
     grep -q 'LUCI_DEPENDS.*rpcd-mod-ucode' "$VT_MK" \
-      || { echo "::error::luci-app-vantage Makefile 依赖结构变了，请核对 v1.1.1"; exit 1; }
+      || { echo "::error::luci-app-vantage $VT_TAG Makefile 依赖结构变了"; exit 1; }
     [ -f "$VT_TMP/luci-app-vantage/po/zh_Hans/vantage.po" ] \
       || { echo "::error::缺 po/zh_Hans/vantage.po，中文包生成不了"; exit 1; }
     [ -f "$VT_TMP/luci-app-vantage/root/usr/share/luci/menu.d/zz-luci-app-vantage.json" ] \
       || { echo "::error::缺 menu.d 注册文件，统计界面菜单不会出现"; exit 1; }
     rm -rf "$PKG_DIR/luci-app-vantage" && cp -r "$VT_TMP/luci-app-vantage" "$PKG_DIR/"
-    # 双保险：绝不能把主题外壳带进来（set -e 下用无条件 rm 更稳）
     rm -rf "$PKG_DIR/luci-theme-vantage" 2>/dev/null || true
-    echo "✅ 已拷贝: luci-app-vantage（统计界面，含 zh_Hans 中文 po；主题未拷贝）"
+    echo "✅ 已拷贝: luci-app-vantage $VT_TAG（统计界面，含 zh_Hans 中文 po；主题未拷贝）"
 
-    # ★ v35：恢复 v24 的静态兼容层，根治 ARGON × 统计界面的遮挡/裁切
+    # ★ v39：纯补丁片段追加，绝不覆盖上游全文（升版本不降级）
     VT_HTDOCS="$PKG_DIR/luci-app-vantage/htdocs/luci-static/resources"
-    for pair in \
-      "vantage/app.css:$VT_HTDOCS/vantage/app.css" \
-      "vantage/overview.js:$VT_HTDOCS/view/vantage/overview.js" \
-      "vantage/firewall.js:$VT_HTDOCS/view/vantage/firewall.js"
-    do
-      src="$CUSTOM_DIR/${pair%%:*}"
-      dst="${pair#*:}"
-      [ -f "$src" ] || { echo "::error::缺静态覆盖文件 $src（统计界面修复无法生效）"; exit 1; }
-      [ -f "$dst" ] || { echo "::error::上游缺 $dst（v1.1.1 结构变了？）"; exit 1; }
-      cp "$src" "$dst" || { echo "::error::覆盖 $dst 失败"; exit 1; }
-      echo "✅ 统计界面静态覆盖: ${pair%%:*}"
+    CSS_PATCH="$CUSTOM_DIR/vantage/argon-fix.css"
+    JS_PATCH="$CUSTOM_DIR/vantage/css-fallback.js"
+    APP_CSS="$VT_HTDOCS/vantage/app.css"
+    OV_JS="$VT_HTDOCS/view/vantage/overview.js"
+    FW_JS="$VT_HTDOCS/view/vantage/firewall.js"
+    for f in "$CSS_PATCH" "$JS_PATCH" "$APP_CSS" "$OV_JS" "$FW_JS"; do
+      [ -f "$f" ] || { echo "::error::缺 $f（$VT_TAG 结构变了？补丁无法应用）"; exit 1; }
     done
-    grep -qF 'VT_ARGON_FIX_V2' "$VT_HTDOCS/vantage/app.css" \
-      || { echo "::error::custom/vantage/app.css 缺 V2 兼容层"; exit 1; }
-    grep -qF 'VT_CSS_FALLBACK_V2' "$VT_HTDOCS/view/vantage/overview.js" \
-      || { echo "::error::custom/vantage/overview.js 缺 loadCss 兜底"; exit 1; }
-    grep -qF 'VT_CSS_FALLBACK_V2' "$VT_HTDOCS/view/vantage/firewall.js" \
-      || { echo "::error::custom/vantage/firewall.js 缺 loadCss 兜底"; exit 1; }
-    echo "✅ Vantage 统计界面：ARGON 兼容层 V2 已编入（布局复原 / 标题条 / 加载兜底）"
+    grep -qF 'VT_ARGON_FIX_V3' "$CSS_PATCH" \
+      || { echo "::error::argon-fix.css 缺 V3 marker"; exit 1; }
+    grep -qF 'VT_CSS_FALLBACK_V3' "$JS_PATCH" \
+      || { echo "::error::css-fallback.js 缺 V3 marker"; exit 1; }
+
+    if ! grep -qF 'VT_ARGON_FIX_V3' "$APP_CSS"; then
+      cat "$CSS_PATCH" >> "$APP_CSS" || { echo "::error::追加 ARGON 兼容层失败"; exit 1; }
+    fi
+    for js in "$OV_JS" "$FW_JS"; do
+      if ! grep -qF 'VT_CSS_FALLBACK_V3' "$js"; then
+        cat "$JS_PATCH" >> "$js" || { echo "::error::追加 CSS 加载兜底失败"; exit 1; }
+      fi
+    done
+    grep -qF 'VT_ARGON_FIX_V3' "$APP_CSS" \
+      || { echo "::error::上游 app.css 未带上 V3 兼容层"; exit 1; }
+    grep -qF 'VT_CSS_FALLBACK_V3' "$OV_JS" \
+      || { echo "::error::overview.js 未带上加载兜底"; exit 1; }
+    grep -qF 'VT_CSS_FALLBACK_V3' "$FW_JS" \
+      || { echo "::error::firewall.js 未带上加载兜底"; exit 1; }
+    echo "✅ Vantage $VT_TAG：ARGON 兼容层 V3 + CSS 加载兜底已追加（上游全文未改动）"
     rm -rf "$VT_TMP"
   else
-    echo "::error::luci-app-vantage 拉取失败或结构变化（v1.1.1），直接早退"
+    echo "::error::luci-app-vantage $VT_TAG 拉取失败或结构变化，直接早退"
     exit 1
   fi
 fi
