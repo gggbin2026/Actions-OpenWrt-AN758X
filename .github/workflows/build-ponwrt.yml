@@ -1,4 +1,4 @@
-name: Build PonWrt (Airoha AN758x PON)
+name: 编译 PonWrt 固件（Airoha AN758x PON）
 
 env:
   BUILD_ROOT: /workdir
@@ -213,11 +213,11 @@ jobs:
       HAS_PAT: ${{ secrets.PRIVATE_REPO_TOKEN != '' || secrets.FTTR_TOKEN != '' }}
 
     steps:
-      - name: Checkout
+      - name: 检出仓库代码
         uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Resolve device profile
+      - name: 解析机型与编译参数
         id: resolve
         run: |
           PROFILE="${PROFILE}"
@@ -297,7 +297,7 @@ jobs:
           echo "Crypto   : ARM64CE=${OPT_CRYPTO_ARM64CE} CHACHA=${OPT_CRYPTO_CHACHA} EIP93=${OPT_CRYPTO_EIP93}"
           echo "========================================"
 
-      - name: Free disk space & init build environment
+      - name: 清理磁盘并初始化编译环境
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
@@ -341,7 +341,7 @@ jobs:
           echo "磁盘空间:"; df -hT
           echo "内存/Swap:"; free -h
 
-      - name: Clone source code
+      - name: 拉取官方固件源码
         run: |
           cd "$BUILD_ROOT"
           df -hT "$PWD"
@@ -361,7 +361,7 @@ jobs:
 
       # 缓存 key = ponwrt-<源站>-<分支>-<SoC>-<上游提交号>
       # 机型不进前缀，同一 SoC 共用一份 host/toolchain 缓存。
-      - name: Compute cache key
+      - name: 计算缓存 key
         id: cache-key
         run: |
           S="$GITHUB_WORKSPACE/scripts/pwrt-cache.sh"
@@ -375,7 +375,7 @@ jobs:
 
       # 恢复构建缓存：restore-keys 用前缀+"-"回退，提交号变了也能命中上一代。
       # ⚠ 只缓存 host*/tool*，不缓存 target-*（固件包产物每轮都要重来）。
-      - name: Restore build cache
+      - name: 恢复编译缓存
         id: cache-restore
         if: env.IGNORE_CACHE != 'true'
         uses: actions/cache/restore@v5
@@ -388,7 +388,7 @@ jobs:
             ${{ env.CACHE_ROOT }}/staging_dir/tool*
 
       # Release 备份通道：actions/cache 7 天无访问即回收，仓库停摆就靠它兜底
-      - name: Restore cache from Release backup
+      - name: 从 Release 备份恢复缓存
         id: release-restore
         if: >-
           env.IGNORE_CACHE != 'true'
@@ -441,7 +441,7 @@ jobs:
 
       # 恢复后让 make 认账：刷新非 target 戳 + 写 tmp/.build。
       # 漏了这步 make 会重编工具链，日志却显示 Cache restored —— 假命中。
-      - name: Prepare restored build cache
+      - name: 整理恢复的编译缓存
         if: >-
           env.IGNORE_CACHE != 'true'
           && (steps.cache-restore.outputs.cache-matched-key != ''
@@ -457,7 +457,7 @@ jobs:
           echo "Release 备份恢复: ${{ steps.release-restore.outputs.restored }} / key=${{ steps.release-restore.outputs.restored_key }}"
           bash "$GITHUB_WORKSPACE/scripts/pwrt-cache.sh" prepare "$CACHE_ROOT"
 
-      - name: Probe FTTR repos visibility
+      - name: 探测 FTTR 私有仓库可见性
         id: probe
         if: ${{ env.PRIVATE_REPO != 'none' && env.PROFILE == 'h3c_hm2004-du' }}
         run: |
@@ -505,7 +505,7 @@ jobs:
             echo "::error::仓库需要凭证但两种凭证都没配 —— 后面的 Setup 步骤会失败退出"
           fi
 
-      - name: Create private source token
+      - name: 创建私有源码令牌
         id: private-source-token
         if: ${{ steps.probe.outputs.need_token == 'true' && env.HAS_APP_CREDS == 'true' }}
         continue-on-error: true
@@ -519,14 +519,14 @@ jobs:
           permission-contents: read
           repositories: ${{ steps.probe.outputs.token_repos }}
 
-      - name: Prepare private Git authentication
+      - name: 配置私有仓库 Git 认证
         if: ${{ steps.probe.outputs.need_token == 'true' && (env.HAS_APP_CREDS == 'true' || env.HAS_PAT == 'true') }}
         run: |
           install -m 700 "$GITHUB_WORKSPACE/scripts/git_askpass.sh" "$RUNNER_TEMP/git-askpass"
           echo "GIT_ASKPASS=$RUNNER_TEMP/git-askpass" >> "$GITHUB_ENV"
           echo "GIT_TERMINAL_PROMPT=0" >> "$GITHUB_ENV"
 
-      - name: Setup private repo credentials
+      - name: 写入私有仓库凭证
         id: private_repo
         env:
           APP_TOKEN: ${{ steps.private-source-token.outputs.token }}
@@ -637,7 +637,7 @@ jobs:
 
       # dl 下载缓存（2~5 GB）。不用 save-always（v5 已失效），显式 restore+save，
       # 否则构建一失败，这一趟下的几个 G 就白下了。
-      - name: Restore dl cache
+      - name: 恢复 dl 下载缓存
         id: dl-restore
         if: env.USE_DL_CACHE == 'true'
         uses: actions/cache/restore@v5
@@ -651,7 +651,7 @@ jobs:
             ponwrt-dl-${{ env.SOURCE_SLUG }}-${{ github.event.inputs.branch || 'master' }}-
             ponwrt-dl-${{ env.SOURCE }}-${{ github.event.inputs.branch || 'master' }}-
 
-      - name: Update & install feeds
+      - name: 更新并安装 feeds
         run: |
           cd "$BUILD_ROOT/openwrt"
           if [ -n "${FEEDS_CONF}" ] && [ -e "$GITHUB_WORKSPACE/${FEEDS_CONF}" ]; then
@@ -660,7 +660,7 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Pull optional plugins (diy-part1.sh)
+      - name: 拉取可选插件（diy-part1.sh）
         run: |
           cd "$BUILD_ROOT/openwrt"
           chmod +x "$GITHUB_WORKSPACE/$DIY_P1_SH"
@@ -668,7 +668,7 @@ jobs:
 
       # 摘掉 cargo 的 --frozen/--offline：dl/cargo 缓存只增不减，
       # 上游加新依赖时缓存里没有，不留联网补救会直接编挂。--locked 保留。
-      - name: Relax cargo offline flags
+      - name: 放宽 cargo 离线标志
         continue-on-error: true
         run: |
           cd "$BUILD_ROOT/openwrt"
@@ -678,7 +678,7 @@ jobs:
           bash "$S" "$BUILD_ROOT/openwrt"
 
 
-      - name: Load custom configuration
+      - name: 载入机型配置与出厂校验
         run: |
           cd "$BUILD_ROOT/openwrt"
           # 幂等合并：原来 `cp -r src files` 在目标目录已存在时会变成 files/files/，
@@ -1418,7 +1418,7 @@ jobs:
             echo "✅ DDNS 只留花生壳：Lucky 已移除，出厂仅 oray 一条，首启清掉其余 93 个 provider"
           fi
 
-      - name: Apply device profile
+      - name: 应用机型配置
         run: |
           cd "$BUILD_ROOT/openwrt"
 
@@ -1437,7 +1437,7 @@ jobs:
 
       # diy-part2.sh：时区 + 固件版本后缀，加密可选包也在这里注入。
       # 必须早于 defconfig，否则写进 .config 的符号会被重新展开覆盖。
-      - name: Set timezone to China (diy-part2.sh)
+      - name: 设置中国时区（diy-part2.sh）
         run: |
           cd "$BUILD_ROOT/openwrt"
           chmod +x "$GITHUB_WORKSPACE/$DIY_P2_SH"
@@ -1454,7 +1454,7 @@ jobs:
       # 用 runner 预装的 Go/Rust 替代源码编译（prebuilt_host=true）。
       # 必须在 defconfig 之前 —— 脚本写进 .config 的项要由 defconfig 展开。
       # 全部软失败：ponwrt 不支持时只 warning，退回源码编译。
-      - name: Prepare host toolchain (Go / BPF / Python)
+      - name: 准备宿主工具链（Go / BPF / Python）
         if: env.PREBUILT_HOST == 'true'
         continue-on-error: true
         run: |
@@ -1464,7 +1464,7 @@ jobs:
           dos2unix "$S" 2>/dev/null || true
           bash "$S" "$BUILD_ROOT/openwrt"
 
-      - name: Prepare Rust toolchain (prebuilt)
+      - name: 准备 Rust 工具链（预编译）
         if: env.PREBUILT_HOST == 'true'
         continue-on-error: true
         run: |
@@ -1477,7 +1477,7 @@ jobs:
 
       # 唯一一次 defconfig（后续不再调用，避免写死的配置被重新展开剔除）。
       # 缓存 key 在恢复之前就算完，配置怎么改都不会让缓存失效。
-      - name: Validate configuration
+      - name: 校验配置与插件索引
         id: validate
         run: |
           cd "$BUILD_ROOT/openwrt"
@@ -1888,7 +1888,7 @@ jobs:
 
       # 补下工具链源码。make toolchain/install 不会自动补下载，
       # dl 里缺 musl/gcc/binutils 时就是靠这一步（报 "Can't open dl/musl-*.tar.gz"）。
-      - name: Download toolchain sources
+      - name: 下载工具链源码
         if: >-
           env.IGNORE_CACHE == 'true'
           || (steps.cache-restore.outputs.cache-matched-key == ''
@@ -1929,7 +1929,7 @@ jobs:
 
       # 只有缓存没给出工具链时才编。判据是 cache-matched-key 命中与否，
       # 别改回「比指纹」—— 两端算不齐就永远是冷编译，没有自愈路径。
-      - name: Build tools & toolchain
+      - name: 编译工具与工具链
         id: toolchain
         if: >-
           env.IGNORE_CACHE == 'true'
@@ -1951,7 +1951,7 @@ jobs:
       # host 侧 go/rust 从源码编（prebuilt_host=false）。
       # golang/rust 是 package 不是 tools，只在 package/compile 里被带出来，
       # toolchain-only 这趟因此建不全缓存。只能写 host/compile，没有 host/install。
-      - name: Build host go/rust from source
+      - name: 从源码编译宿主 Go / Rust
         id: host-src
         if: >-
           env.PREBUILT_HOST != 'true'
@@ -1994,7 +1994,7 @@ jobs:
 
       # 工具链一编完就存一次，别等编译结束（超时被 cancel 就白编）。
       # ⚠ key 必须带 -early：一个 key 只能存一次，同 key 会把完整版挡在门外。
-      - name: Save build cache (right after toolchain)
+      - name: 工具链完成后立即保存编译缓存
         id: save-early
         # ⚠ 不能用 success()：后面 go/rust 最长 200 分钟，一失败就丢工具链 —— 用 !cancelled()
         if: >-
@@ -2010,7 +2010,7 @@ jobs:
             ${{ env.CACHE_ROOT }}/staging_dir/host*
             ${{ env.CACHE_ROOT }}/staging_dir/tool*
 
-      - name: Cache decision
+      - name: 判定缓存策略
         run: |
           HIT='${{ steps.cache-restore.outputs.cache-hit }}'
           MATCHED='${{ steps.cache-restore.outputs.cache-matched-key }}'
@@ -2047,7 +2047,7 @@ jobs:
 
       # ccache 补装（USE_CCACHE=true）。缓存命中时 tools/install 被跳过，
       # 若那份缓存没开过 ccache，rules.mk 的 TARGET_CC 会 Error 127。
-      - name: Setup ccache (opt-in)
+      - name: 配置 ccache（可选）
         if: env.USE_CCACHE == 'true'
         run: |
           cd "$BUILD_ROOT/openwrt"
@@ -2075,14 +2075,14 @@ jobs:
             sed -i 's/^CONFIG_CCACHE=y/# CONFIG_CCACHE is not set/' .config
           fi
 
-      - name: SSH connection to Actions
+      - name: 开启 SSH 连接到 Actions
         uses: mxschmitt/action-tmate@v3
         # 原条件 contains(event.action,'ssh') 对 workflow_dispatch 永假；保留 owner 校验
         if: >-
           github.event.inputs.ssh == 'true'
           && github.actor == github.repository_owner
 
-      - name: Download packages
+      - name: 下载软件包源码
         id: package
         if: env.BUILD_SCOPE != 'toolchain-only'
         run: |
@@ -2110,7 +2110,7 @@ jobs:
           fi
           echo "dl 目录共 $(ls -1 dl 2>/dev/null | wc -l) 个文件"
 
-      - name: Apply optional ONU flowtable patch
+      - name: 应用可选 ONU flowtable 补丁
         # 2026-11-22 修复：diy-part1.sh 原来在源码树里找
         #   package/network/config/firewall4/root/usr/share/ucode/fw4.uc
         # 但 firewall4 是 PKG_SOURCE_PROTO=git 的「外部源码包」，fw4.uc 只存在于
@@ -2170,7 +2170,7 @@ jobs:
 
       # 存 dl 缓存必须放在编译之前：350 分钟到点被 cancel，后面 always() 也来不及。
       # ⚠ 只在 make download 真成功时存，否则残缺 dl 会占掉本周的 key。
-      - name: Save dl cache
+      - name: 保存 dl 下载缓存
         if: >-
           success()
           && env.USE_DL_CACHE == 'true'
@@ -2183,7 +2183,7 @@ jobs:
           path: /workdir/openwrt/dl
 
       # 固件编译。并发按可用内存算（每个 cc1 约 1.5~2G），-j8 在 16G runner 上易 OOM
-      - name: Compile the firmware
+      - name: 编译固件（真正 make）
         id: compile
         if: env.BUILD_SCOPE != 'toolchain-only'
         run: |
@@ -2313,7 +2313,7 @@ jobs:
 
       # 独立成步、条件写 failure()：只在 if 里写 `steps.x.outcome == 'failure'` 会被
       # 隐式加上 success()，编译一失败本步直接 skipped —— 日志、注解、Summary 全丢。
-      - name: Report build failure
+      - name: 汇总编译失败原因
         if: failure()
         continue-on-error: true
         run: |
@@ -2383,7 +2383,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       # 失败时带回日志：网页日志会截断，落成 artifact 才能 grep
-      - name: Upload build logs on failure
+      - name: 失败时上传编译日志
         if: failure()
         uses: actions/upload-artifact@v5
         continue-on-error: true
@@ -2395,7 +2395,7 @@ jobs:
 
       # 存新一代缓存。success() + cache-hit != true + 编译成功，三条都要。
       # 不看 Release 是否已有同 key：Release 可覆盖，缓存不能，内容可能刚补全。
-      - name: Save build cache
+      - name: 保存编译缓存
         if: >-
           success()
           && steps.cache-restore.outputs.cache-hit != 'true'
@@ -2410,7 +2410,7 @@ jobs:
             ${{ env.CACHE_ROOT }}/staging_dir/tool*
 
       # 同一份内容换个介质存到 Release（缓存 7 天回收，Release 永久）。先传后删
-      - name: Save cache to Release backup
+      - name: 保存缓存到 Release 备份
         if: >-
           env.RELEASE_BACKUP == 'true'
           && success()
@@ -2460,11 +2460,11 @@ jobs:
 
           rm -f "$TARBALL"
 
-      - name: Check space usage
+      - name: 检查磁盘占用
         if: (!cancelled())
         run: df -hT
 
-      - name: Upload bin directory
+      - name: 上传 bin 产物目录
         uses: actions/upload-artifact@v5
         if: steps.compile.outputs.status == 'success' && env.UPLOAD_BIN_DIR == 'true'
         with:
@@ -2472,7 +2472,7 @@ jobs:
           # 必须绝对路径：bin 是指向 /workdir 的符号链接，upload-artifact 遍历符号链接不可靠
           path: ${{ env.BUILD_ROOT }}/openwrt/bin
 
-      - name: Organize files
+      - name: 整理固件文件
         id: organize
         if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outputs.status == 'success'
         run: |
@@ -2491,7 +2491,7 @@ jobs:
       # 2026-11-24 改：旧格式 2026-11-23_174912(Shanghai) 太长、带括号，
       # 用户反馈「名字加日期不方便」→ 改成 8 位日期 + 4 位时分，仍带日期、无冒号括号。
       # 其余产物保持原名；刷机脚本/文档引用的名字不用动。
-      - name: Stamp firmware filenames with build time
+      - name: 固件文件名加编译时间戳
         id: stamp
         if: steps.organize.outputs.status == 'success' && env.FW_TS_NAME == 'true'
         run: |
@@ -2577,7 +2577,7 @@ jobs:
           echo "文件名时间戳: ${TS}" >> "$GITHUB_STEP_SUMMARY"
           echo "status=success" >> "$GITHUB_OUTPUT"
 
-      - name: Upload firmware directory
+      - name: 上传固件目录产物
         uses: actions/upload-artifact@v5
         if: steps.organize.outputs.status == 'success'
         with:
@@ -2598,7 +2598,7 @@ jobs:
       #     想省空间：删历史 Release 或调小 KEEP_FW_RELEASES，别再压回包。
       #   · id 仍是 compress、仍写 status=success，避免改动下游步骤依赖。
       # ---------------------------------------------------------------
-      - name: Prepare firmware files (no compression)
+      - name: 准备裸固件（不压缩）
         id: compress
         if: steps.organize.outputs.status == 'success' && env.UPLOAD_RELEASE == 'true'
         run: |
@@ -2634,7 +2634,7 @@ jobs:
           rm -f sha256sums
           sha256sum "${RELEASE_FILES[@]}" > sha256sums
           echo "status=success" >> "$GITHUB_OUTPUT"
-      - name: Delete workflow runs
+      - name: 清理历史运行记录
         # 默认停用：run 日志和 Artifact 是排查编译问题的唯一线索，
         # 长期保留不影响 Release 体积。想启用把 env.CLEAN_WORKFLOW_RUNS 改成 'true'；
         # v31 起启用后也只保留最近 5 次运行（与 KEEP_FW_RELEASES 口径一致）。
@@ -2651,7 +2651,7 @@ jobs:
       # 仍会一直挂在 Releases 列表；这里在成功发布后自动删一次。
       # 失败时（success() 为假）不动，留作兜底。
       # ---------------------------------------------------------------
-      - name: Remove legacy cache-backup release
+      - name: 删除旧的缓存备份 Release
         continue-on-error: true
         if: env.RELEASE_BACKUP == 'false' && success()
         env:
@@ -2672,7 +2672,8 @@ jobs:
   # ★ v26「一个下载界面下载两个路由固件」
   #   build 的两个 matrix job 只负责编译 + 上传 artifact；这里统一下载
   #   全部 OpenWrt_firmware_*，按机型重命名成「直接升级 / UBOOT 刷机」
-  #   共 4 个裸 .itb，生成一份说明，创建**唯一一个 Release**。
+  #   共 4 个裸 .itb（单机型时 2 个），生成一份说明，创建**唯一一个 Release**。
+  #   ★ v38：step 名与下载页正文都按实际机型数渲染，不再写死「两台 / 4 个」。
   #   单机型编译也走这里（下载到几个发几个），行为完全一致。
   #   说明正文由 scripts/gen-release-notes.py 从两台的最终 .config 实读
   #   生成 —— 下载页文案只维护这一个文件，不用再分机型写两份日志。
@@ -2695,12 +2696,12 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TZ: Asia/Shanghai
     steps:
-      - name: Checkout
+      - name: 检出仓库代码
         uses: actions/checkout@v5
         with:
           persist-credentials: false
 
-      - name: Download all firmware artifacts
+      - name: 下载本次全部固件产物
         uses: actions/download-artifact@v5
         with:
           pattern: OpenWrt_firmware_*
@@ -2710,7 +2711,7 @@ jobs:
       # 组装：每台两个文件，名字直接写清用途；重算 sha256sums。
       # 底座每个机型只产两个 FIT image：sysupgrade 走 LuCI 直接升级，
       # initramfs-recovery 是 U-Boot web / 救砖用的那个，这里不再压缩。
-      - name: Assemble one release (2 devices x 2 images)
+      - name: 汇总为一个下载页（按实际机型 × 2 镜像）
         id: bundle
         run: |
           set -e
@@ -2727,9 +2728,33 @@ jobs:
           rm -rf fw-out && mkdir -p fw-out
           FOUND=0
           DEVICES=""
+          # ★ v37：actions/download-artifact@v5 起，pattern 只匹配到 **1 个**
+          #   artifact 时会把内容直接平铺到 fw-in/，不建以 artifact 名命名的
+          #   子目录（官方 #416 / #419 / #426，明确不回退）。旧脚本只认
+          #   fw-in/*/，单机型编译因此 FOUND=0 误判「没下载到任何」而 exit 1。
+          #   下面同时兼容两种布局：
+          #     两机型(2 个 artifact) → fw-in/<artifact-name>/xxx.itb
+          #     单机型(1 个 artifact) → fw-in/xxx.itb
+          CANDIDATES=""
           for d in fw-in/*/; do
             [ -d "$d" ] || continue
-            case "$d" in
+            ls "$d"*.itb >/dev/null 2>&1 || continue
+            CANDIDATES="${CANDIDATES} $d"
+          done
+          if [ -z "$CANDIDATES" ] && ls fw-in/*.itb >/dev/null 2>&1; then
+            CANDIDATES="fw-in/"
+          fi
+          FOUND=0
+          DEVICES=""
+          # 目录名来自 artifact 名（不含空格），空白分词即可；
+          # for 循环在本 shell 执行，FOUND / DEVICES 能正常累积。
+          for d in $CANDIDATES; do
+            [ -n "$d" ] || continue
+            # 机型不能只看目录名：平铺布局里目录名只是 fw-in，
+            # 机型信息在 .itb 文件名里（DEVICE_NAME 含 profile）。
+            FIRST="$(find "$d" -maxdepth 1 -type f -name '*.itb' | head -1)"
+            TAG="$(basename "$d") ${FIRST##*/}"
+            case "$TAG" in
               *fiberhome_hg5585f-ct*)
                 P="fiberhome_hg5585f-ct"; SHORT="HG5585F-CT"
                 CN="烽火 HG5585F-CT" ;;
@@ -2737,7 +2762,7 @@ jobs:
                 P="nokia_xg-040g-md-ubi"; SHORT="XG-040G-MD"
                 CN="Nokia XG-040G-MD" ;;
               *)
-                echo "::warning::未知 artifact 目录 $(basename "$d")，跳过"
+                echo "::warning::未知 artifact 目录 $(basename "$d")（${FIRST##*/}），跳过"
                 continue ;;
             esac
             SYS="$(find "$d" -maxdepth 1 -type f -name '*squashfs-sysupgrade*.itb' | head -1)"
@@ -2759,7 +2784,8 @@ jobs:
             echo "  ✅ ${P}: $(basename "$SYS")${REC:+ + $(basename "$REC")}"
           done
           if [ "$FOUND" -eq 0 ]; then
-            echo "::error::没下载到任何 OpenWrt_firmware_* artifact，跳过发布"
+            echo "::error::没下载到任何可用的 OpenWrt_firmware_* 固件（已兼容单/多 artifact 布局），跳过发布"
+            echo "fw-in 实际内容: $(find fw-in -maxdepth 2 | head -30 | tr '\n' ' ')"
             exit 1
           fi
           cd fw-out
@@ -2777,7 +2803,7 @@ jobs:
           done
           echo "status=success" >> "$GITHUB_OUTPUT"
 
-      - name: Generate unified release notes
+      - name: 生成统一下载页说明
         id: notes
         if: steps.bundle.outputs.status == 'success'
         env:
@@ -2793,7 +2819,7 @@ jobs:
           head -12 release.txt
           echo "status=success" >> "$GITHUB_OUTPUT"
 
-      - name: Upload all images to one release
+      - name: 上传全部镜像到一个 Release
         uses: softprops/action-gh-release@v2
         if: steps.notes.outputs.status == 'success'
         with:
@@ -2807,7 +2833,7 @@ jobs:
             ${{ github.workspace }}/fw-out/sha256sums
 
       # 单次写入，不再有两台 job 并发抢 RELEASES.md 的 409
-      - name: Append to repository release log
+      - name: 追加 RELEASES.md 发布记录
         continue-on-error: true
         if: steps.notes.outputs.status == 'success'
         run: |
@@ -2833,7 +2859,7 @@ jobs:
               '' \
               '> 本文件由 Build PonWrt 每次成功发布后自动追加一行。' \
               '> v31 起与 KEEP_FW_RELEASES 联动，只保留最近 5 条；完整历史看各 Release 页面。' \
-              '> 每次发布是一个下载页，含两台机器的固件（直接升级 + UBOOT 刷机）。' \
+              '> 每次发布是一个下载页，含本次编译机型的固件（直接升级 + UBOOT 刷机）。' \
               '' \
               '| 编译时间（Asia/Shanghai） | 适用光猫 | profile | Release | 源码提交 | 备注 |' \
               '|---|---|---|---|---|---|')"
@@ -2874,7 +2900,7 @@ jobs:
       #   挂着 9+ 个 fw-*」。实际线上核验：12-02 发布后仍有 9 个固件 Release。
       #   现在改成：原始 JSON → 系统 jq 过滤排序 → 删除错误可见 → 删完复核。
       # ---------------------------------------------------------------
-      - name: Keep latest firmware releases (prune old fw-*)
+      - name: 只保留最近 5 次固件发布
         continue-on-error: true   # 清理失败不拖垮整个发布，但会打 ::warning::
         if: success()
         env:
@@ -2940,7 +2966,7 @@ jobs:
       #   保守识别：tag 必须是 ponwrt-*-prebuilt/source-master，且资产里
       #   确实有 .tzst 缓存包；fw-* / cache-backup / 本次发布一律不碰。
       # ---------------------------------------------------------------
-      - name: Prune legacy cache releases
+      - name: 清理历史缓存 Release
         continue-on-error: true
         if: success()
         run: |
@@ -2985,12 +3011,12 @@ jobs:
       PREFIX: ${{ needs.build.outputs.cache_prefix }}
       KEY: ${{ needs.build.outputs.cache_key }}
     steps:
-      - name: Checkout
+      - name: 检出仓库代码
         uses: actions/checkout@v5
         with:
           persist-credentials: false
 
-      - name: Roll cache generations
+      - name: 轮转缓存世代
         continue-on-error: true
         run: |
           S="$GITHUB_WORKSPACE/scripts/pwrt-cache.sh"

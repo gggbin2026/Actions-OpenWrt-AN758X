@@ -1,4 +1,4 @@
-name: Warm Build Cache
+name: 预热编译缓存
 
 # =========================================================
 # 预热「整体构建缓存」—— 与 build-ponwrt.yml 共用 scripts/pwrt-cache.sh 的
@@ -101,7 +101,7 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
-      - name: Build matrix
+      - name: 生成编译矩阵
         id: matrix
         run: |
           SOC_IN="${{ github.event.inputs.soc }}"
@@ -163,7 +163,7 @@ jobs:
       PREBUILT_HOST: ${{ matrix.host_mode == 'prebuilt' && 'true' || 'false' }}
 
     steps:
-      - name: Checkout
+      - name: 检出仓库代码
         uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -172,7 +172,7 @@ jobs:
       # 环境初始化 —— 与主流程保持同一套依赖，避免「主流程能编、
       # 预热编不出来」这种只在一边复现的怪问题
       # =========================================================
-      - name: Free disk space & init build environment
+      - name: 清理磁盘并初始化编译环境
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
@@ -217,7 +217,7 @@ jobs:
           sudo chown "$USER":"$USER" /workdir
           df -hT /workdir; free -h
 
-      - name: Clone source code
+      - name: 拉取官方固件源码
         run: |
           cd "$BUILD_ROOT"
           git clone "$REPO_URL" -b "$REPO_BRANCH" --single-branch --depth=1 openwrt
@@ -229,7 +229,7 @@ jobs:
       # =========================================================
       # key / 恢复 / 恢复后处理：与主流程逐字同源
       # =========================================================
-      - name: Compute cache key
+      - name: 计算缓存 key
         id: cache-key
         run: |
           S="$GITHUB_WORKSPACE/scripts/pwrt-cache.sh"
@@ -238,7 +238,7 @@ jobs:
           chmod +x "$S"
           bash "$S" key "$CACHE_ROOT"
 
-      - name: Restore build cache
+      - name: 恢复编译缓存
         id: cache-restore
         if: env.IGNORE_CACHE != 'true'
         uses: actions/cache/restore@v5
@@ -250,7 +250,7 @@ jobs:
             ${{ env.CACHE_ROOT }}/staging_dir/host*
             ${{ env.CACHE_ROOT }}/staging_dir/tool*
 
-      - name: Restore cache from Release backup
+      - name: 从 Release 备份恢复缓存
         id: release-restore
         if: >-
           env.IGNORE_CACHE != 'true'
@@ -293,7 +293,7 @@ jobs:
             echo "::warning::Release 备份恢复失败，走真编译"
           fi
 
-      - name: Prepare restored build cache
+      - name: 整理恢复的编译缓存
         if: >-
           env.IGNORE_CACHE != 'true'
           && (steps.cache-restore.outputs.cache-matched-key != ''
@@ -307,13 +307,13 @@ jobs:
           echo "Release 备份恢复: ${{ steps.release-restore.outputs.restored }} / key=${{ steps.release-restore.outputs.restored_key }}"
           bash "$GITHUB_WORKSPACE/scripts/pwrt-cache.sh" prepare "$CACHE_ROOT"
 
-      - name: Update & install feeds
+      - name: 更新并安装 feeds
         run: |
           cd "$CACHE_ROOT"
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Pull optional plugins (diy-part1.sh)
+      - name: 拉取可选插件（diy-part1.sh）
         continue-on-error: true
         run: |
           cd "$CACHE_ROOT"
@@ -324,7 +324,7 @@ jobs:
       # 用 SoC 通用配置打底（不指定机型）—— 缓存与机型无关，
       # 这里只需要一个「能通过 defconfig 的合法配置」
       # =========================================================
-      - name: Load configuration
+      - name: 载入机型配置
         run: |
           cd "$CACHE_ROOT"
           if [ -f "configs/${SOC}.config" ]; then
@@ -354,7 +354,7 @@ jobs:
           done
           echo "✅ 预热配置已剔除本 fork 不再维护的插件" 
 
-      - name: Prepare host toolchain (Go / BPF / Python)
+      - name: 准备宿主工具链（Go / BPF / Python）
         if: env.PREBUILT_HOST == 'true'
         continue-on-error: true
         run: |
@@ -364,7 +364,7 @@ jobs:
           dos2unix "$S" 2>/dev/null || true
           bash "$S" "$CACHE_ROOT"
 
-      - name: Prepare Rust toolchain (prebuilt)
+      - name: 准备 Rust 工具链（预编译）
         if: env.PREBUILT_HOST == 'true'
         continue-on-error: true
         run: |
@@ -374,7 +374,7 @@ jobs:
           dos2unix "$S" 2>/dev/null || true
           bash "$S" "$CACHE_ROOT"
 
-      - name: Re-run defconfig
+      - name: 重跑 defconfig
         run: |
           cd "$CACHE_ROOT"
           # 同 build-ponwrt.yml：不要用 `make defconfig 2>&1 | tail -5`
@@ -400,7 +400,7 @@ jobs:
       # =========================================================
       # 只有真没命中才编；命中（含前缀回退命中）就整段跳过
       # =========================================================
-      - name: Download toolchain sources
+      - name: 下载工具链源码
         if: >-
           env.IGNORE_CACHE == 'true'
           || (steps.cache-restore.outputs.cache-matched-key == ''
@@ -415,7 +415,7 @@ jobs:
           find dl -size -1024c -type f -exec rm -f {} \; 2>/dev/null || true
           echo "dl 目录共 $(ls -1 dl 2>/dev/null | wc -l) 个文件"
 
-      - name: Build tools & toolchain
+      - name: 编译工具与工具链
         id: toolchain
         if: >-
           env.IGNORE_CACHE == 'true'
@@ -438,7 +438,7 @@ jobs:
       #   预热出来的缓存就是「半份」—— 主流程还得自己扛 1.5 小时。
       #   编完紧跟下面的 Save，于是这一趟就把 host 侧全齐了。
       # =========================================================
-      - name: Build host go/rust from source
+      - name: 从源码编译宿主 Go / Rust
         id: host-src
         if: >-
           env.PREBUILT_HOST != 'true'
@@ -470,7 +470,7 @@ jobs:
           #   built 戳，仍会把两个都自举一遍 —— 预热就白预热了。
           bash "$GITHUB_WORKSPACE/scripts/pwrt-cache.sh" freeze "$CACHE_ROOT" || true
 
-      - name: Save build cache
+      - name: 保存编译缓存
         if: >-
           success()
           && steps.cache-restore.outputs.cache-hit != 'true'
@@ -484,7 +484,7 @@ jobs:
             ${{ env.CACHE_ROOT }}/staging_dir/host*
             ${{ env.CACHE_ROOT }}/staging_dir/tool*
 
-      - name: Save cache to Release backup
+      - name: 保存缓存到 Release 备份
         if: >-
           env.RELEASE_BACKUP == 'true'
           && success()
@@ -528,7 +528,7 @@ jobs:
 
           rm -f "$TARBALL"
 
-      - name: Cache status
+      - name: 缓存状态
         if: always()
         continue-on-error: true
         run: |
@@ -536,7 +536,7 @@ jobs:
           REPORT_DIR="$GITHUB_WORKSPACE/build-reports" \
             bash "$GITHUB_WORKSPACE/scripts/pwrt-cache.sh" status "$CACHE_ROOT"
 
-      - name: Upload cache report
+      - name: 上传缓存报告
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v5
@@ -547,7 +547,7 @@ jobs:
           path: ${{ github.workspace }}/build-reports/
           retention-days: 7
 
-      - name: Summary
+      - name: 汇总
         if: always()
         run: |
           {
@@ -564,7 +564,7 @@ jobs:
   #   ⚠ 单独成 job，不能并进 build：actions/cache/save 是收尾动作，
   #     紧跟着查有时还查不到新 key —— 会误判「没有当前代」而把唯一一份删了。
   cache-rollover:
-    name: Roll build cache (${{ matrix.soc }} / ${{ matrix.host_mode }})
+    name: 缓存世代轮转（${{ matrix.soc }} / ${{ matrix.host_mode }}）
     needs: [prepare, build]
     # ⚠ 不用 needs.build.result == 'success'：矩阵现在是 soc × host_mode，
     #   只要 source 那条线超时，聚合结果就不是 success，prebuilt 那条已经
@@ -585,11 +585,11 @@ jobs:
       # 漏了它就会去清另一条线的缓存（甚至算出 prebuilt 的前缀去删 source 的）
       HOST_MODE: ${{ matrix.host_mode }}
     steps:
-      - name: Checkout
+      - name: 检出仓库代码
         uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Roll cache generations
+      - name: 轮转缓存世代
         continue-on-error: true
         run: |
           S="$GITHUB_WORKSPACE/scripts/pwrt-cache.sh"

@@ -1,4 +1,4 @@
-name: Cache Clean
+name: 缓存清理
 
 # =========================================================
 # 缓存清理 —— 对应 OpenWRT-CI 的 Cache-Clean.yml
@@ -67,12 +67,12 @@ jobs:
       KEEP_RUNS: ${{ github.event.inputs.keep_runs || '5' }}
       CANCEL_RUNNING: ${{ github.event.inputs.cancel_running || 'false' }}
     steps:
-      - name: Checkout
+      - name: 检出仓库代码
         uses: actions/checkout@v5
         with:
           persist-credentials: false
 
-      - name: Show before
+      - name: 清理前状态
         run: |
           echo "===== 清理前 ====="
           gh cache list -R "$GITHUB_REPOSITORY" --limit 200 \
@@ -82,7 +82,7 @@ jobs:
           gh cache list -R "$GITHUB_REPOSITORY" --limit 200 --json sizeInBytes \
             --jq '"总占用 \(([.[].sizeInBytes] | add // 0) / 1048576 | floor) MB"'
 
-      - name: Clean
+      - name: 执行清理
         run: |
           set -uo pipefail
           DELETED=0
@@ -270,7 +270,7 @@ jobs:
               ;;
           esac
 
-      - name: Show after
+      - name: 清理后状态
         if: always()
         run: |
           echo "===== 清理后 ====="

@@ -8,9 +8,14 @@ artifact；publish job 把它们重命名成「<机型>_sysupgrade_<TS>.itb /
 <机型>_uboot-recovery_<TS>.itb」，然后调用本脚本生成**一份** release.txt。
 
 所以下载页要改文案，只改这一个文件，不用再分机型维护两份日志。
-下载表为「机型 / 用途 / 文件」三列（每台两行），并附「四个包共用什么、差什么」。
+下载表为「机型 / 用途 / 文件」三列（每台两行），并附「N 个包共用什么、差什么」。
+★ v38：文案按【本次实际发布的机型数与 .itb 数】动态渲染。
+  profile=both → 2 机型 / 4 个包；单机型 → 1 机型 / 2 个包。
+  以前写死「双机 / 两台 / 四个包」，单机型发布时下载页会显示不存在的另一台
+  机型对比，正是用户说的「界面显示跟实际不一样」。
 插件清单从每个机型随 artifact 带来的 `firmware.config`（即最终 .config）
-实读，不手抄；两台配置取交集作「公共插件」，差集作「机型差异」。
+实读，不手抄；两台都有配置时取交集作「公共插件」、差集作「机型差异」；
+单机型时只列该机型插件，不输出机型对比表。
 
 环境变量：
   FW_OUT        重命名后的固件目录（*.itb / *.config / *.commit / sha256sums）
@@ -87,6 +92,13 @@ for p in sorted(glob.glob(os.path.join(FW_OUT, '*.itb'))):
     if m and m.group(2) in files:
         files[m.group(2)][m.group(1)] = (name, os.path.getsize(p))
 
+# ---- v38：按实际产物渲染，不再假设一定是 2 机型 / 4 个包 ----
+N_IMG = sum(len(v) for v in files.values())
+N_DEV = len({k for v in files.values() for k in v}) or len(cfgs)
+SINGLE = N_DEV < 2
+CN_DEV = '1' if SINGLE else '2'
+CN_IMG = '两个' if N_IMG <= 2 else '四个'
+
 commit = ''
 for p in sorted(glob.glob(os.path.join(FW_OUT, '*.commit'))):
     commit = open(p, encoding='utf-8', errors='replace').read().strip().splitlines()[0]
@@ -98,8 +110,12 @@ if not commit:
 o = open(OUT, 'w', encoding='utf-8')
 w = o.write
 
-w('# AN7581 双机固件 · %s\n\n' % BUILD_TIME)
-w('> **一个下载页，两台机器，每台两个文件**：直接升级固件 + UBOOT 刷机固件。\n')
+w('# AN7581 %s固件 · %s\n\n' % ('' if SINGLE else '双机', BUILD_TIME))
+if SINGLE:
+    w('> **本次只编译 1 台机型，一个下载页、2 个文件**：'
+      '直接升级固件 + UBOOT 刷机固件。\n')
+else:
+    w('> **一个下载页，两台机器，每台两个文件**：直接升级固件 + UBOOT 刷机固件。\n')
 w('> 文件名末段 `%s` 是编译时间（Asia/Shanghai）；两个都是裸 `.itb` 普通文件，'
   '**没有压缩包、不用解压**。\n' % (TS or 'YYYYMMDD-HHMM'))
 w('> 本次发布机型：%s\n\n' % (DEVICES or ' / '.join(DEV[k][1] for k in DEV)))
@@ -127,26 +143,28 @@ for short, (_, cn) in DEV.items():
         w('| %s | %s | `%s` |\n'
           % (DEV_SHORT.get(short, cn), label, f[0]))
 w('\n')
-w('### 四个包共用什么、差什么\n\n')
+w('### %s包共用什么、差什么\n\n' % CN_IMG)
 w('| 对比 | 共用 | 差什么 |\n|------|------|--------|\n')
-w('| 两台机型之间 | 同一次编译、同一源码提交、同一软件层（LuCI 插件 / 主题 / '
-  '语言包逐项一致）、同一出厂默认（IP / 账号 / DNS / NTP / IPv6 / 主题 / '
-  '完整时间格式 / Snooping / STP） | 只有板级硬件包：烽火多 MT7916D WiFi 与 PON 驱动；'
-  'Nokia 多 PHY 固件与集客 AC 中文版 |\n')
+if not SINGLE:
+    w('| 两台机型之间 | 同一次编译、同一源码提交、同一软件层（LuCI 插件 / 主题 / '
+      '语言包逐项一致）、同一出厂默认（IP / 账号 / DNS / NTP / IPv6 / 主题 / '
+      '完整时间格式 / Snooping / STP） | 只有板级硬件包：烽火多 MT7916D WiFi 与 PON 驱动；'
+      'Nokia 多 PHY 固件与集客 AC 中文版 |\n')
 w('| 两类固件之间 | 同一 rootfs、同一编译时间 | `sysupgrade` = squashfs 直接升级；'
   '`uboot-recovery` = initramfs FIT，给 U-Boot / TTL 用。底座每机型只产这两个镜像，'
   '发布时仅重命名 |\n')
 w('| 该刷哪个 | — | **日常升级** → 系统内升级；**从原厂首次刷 / 变砖** → '
   'UBOOT / TTL 首次刷机 |\n\n')
-w('- 四个都是裸 `.itb` 普通文件，**无压缩包、不用解压**；文件名末段 `%s` 是编译时间。\n'
-  % (TS or 'YYYYMMDD-HHMM'))
+w('- 本次 %d 个都是裸 `.itb` 普通文件，**无压缩包、不用解压**；'
+  '文件名末段 `%s` 是编译时间。\n'
+  % (N_IMG, TS or 'YYYYMMDD-HHMM'))
 w('- SHA256 见同页 `sha256sums`（只列本次上传的 `.itb`）；`config.buildinfo` / '
   '`profiles.json` / 原始文件名仍在本次 run 的 Artifact 里。\n')
 w('- ⚠ 跨版本 sysupgrade **不要勾「保留配置」**：旧 `/etc/config/*` 会盖掉'
   '账号、DNS、NTP、IPv6、主题等出厂默认。\n\n')
 
 # ---------------------------------------------------------------- 出厂默认
-w('## 出厂默认（两台完全一致）\n\n')
+w('## 出厂默认%s\n\n' % ('' if SINGLE else '（两台完全一致）'))
 w('| 项 | 值 |\n|----|----|\n')
 rows = [
     ('管理地址', '`http://192.168.1.1`'),
@@ -231,8 +249,12 @@ other = sorted(p for p in common
 if other:
     w('| 其他 | %s |\n' % ' '.join('`%s`' % p for p in other))
 i18n = sorted(p for p in common if p.startswith('luci-i18n-') and p.endswith('-zh-cn'))
-w('\n- 简体中文包：`%d` 个；两台的 LuCI 插件与出厂设置逐项对齐，'
-  '只在下面三项硬件相关包上不同。\n' % len(i18n))
+if SINGLE:
+    w('\n- 简体中文包：`%d` 个；以上为本机型实际编入的 LuCI 包，'
+      '出厂设置两台机型共用同一套 `files/`。\n' % len(i18n))
+else:
+    w('\n- 简体中文包：`%d` 个；两台的 LuCI 插件与出厂设置逐项对齐，'
+      '差异只在下面「仅机型差异」表里列出。\n' % len(i18n))
 w('- 文件传输：`系统 → 文件传输`（可传到 `/www`）；状态页：LuCI 概览。\n\n')
 
 # ---------------------------------------------------------------- 机型差异
@@ -281,8 +303,10 @@ w('## 发布记录与保留\n\n')
 w('- 本次发布在仓库 `RELEASES.md` 追加一行；说明正文由 '
   '`scripts/gen-release-notes.py` 统一生成（只维护这一处）。\n')
 w('- GitHub Release 长期有效；为控制体积只保留最近 `%s` 次发布'
-  '（每次一个下载页，含两台 × 2 个 `.itb`），更早的 `fw-*` 自动删除。\n' % KEEP)
+  '（每次一个下载页，本次含 %s 台 × 2 个 `.itb`），更早的 `fw-*` 自动删除。\n'
+  % (KEEP, CN_DEV))
 w('- 同次编译的 Artifact 另存 90 天，里面有未改名的原始固件与 buildinfo。\n')
 o.close()
-print('✅ 统一 release.txt 已生成：%d 个机型 / %d 个 sysupgrade / %d 个 uboot-recovery'
-      % (len(cfgs), len(files['sysupgrade']), len(files['uboot-recovery'])))
+print('✅ 统一 release.txt 已生成：%d 个机型 / %d 个 .itb / %d 个 sysupgrade / %d 个 uboot-recovery / %s'
+      % (N_DEV, N_IMG, len(files['sysupgrade']), len(files['uboot-recovery']),
+         '单机型文案' if SINGLE else '双机型文案'))
