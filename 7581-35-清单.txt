@@ -1,0 +1,95 @@
+7581-35 交付清单 · 增量包
+生成时间: 2026-12-05 23:43 (Asia/Shanghai)
+平台: Airoha AN7581 · 烽火 HG5585F-CT / Nokia XG-040G-MD
+
+包类型: 增量
+文件数: 35（不含本清单）
+未压缩合计: 1114548 bytes (1088.4 KB，不含本清单)
+
+— 本版内容（v35）—
+① 网页终端 ttyd「系统 → 终端 无法连接」根治
+   · 真因不是端口被占：官方默认 option interface "@lan" 让 ttyd 只监听
+     br-lan 的 IP，而 term.js 用 window.location.hostname 拼 iframe src
+   · 出厂 files/etc/config/ttyd：enable=1 / port=7681 / command=/bin/login，
+     **不写 interface**（监听 0.0.0.0）；firewall.ttyd_lan 只放行 LAN
+   · 99-zzz-services-boot 开机 enable+restart（原来只 enable）
+   · tools/终端_现机修复.sh：已刷机不用重编
+② Vantage 主题外壳不要了，换回上游同款 ARGON 主题
+   · luci-theme-argon=y（PonWrt feed 自带，无需 clone，与上游 config 一致）
+   · Vantage 主题与其中文包 is not set；Bootstrap 保留作回退
+③ 加 Vantage 统计界面（只要统计结果及界面）
+   · luci-app-vantage + luci-i18n-vantage-zh-cn =y，锁 v1.1.1 只拷 app 目录
+   · ★ 恢复 custom/vantage/ 三件套（V2 兼容层）：ARGON 会把 #vt-app 强制
+     flex 化导致遮挡/裁切，V2 用 #vt-app + !important 撤销；JS 加 <style> 兜底
+   · 99-zz-theme-fallback 改 ARGON 口径；tools/主题_现机切换.sh 改 argon/bootstrap
+④ rtp2httpd 补强
+   · boot 脚本补删 option verbose（旧 overlay 带回来会触发 Unknown option! 63）
+   · upstream_interface 为空且 br-iptv 存在时兜底补 br-iptv
+   · v34 的双 VLAN/Querier/disabled=0 修复全部保留
+
+⚠ 累积包：线上 main 仍是 v31，7581-32 / 33 / 34 均未上传。
+   本增量含 v32+v33+v34+v35 全部改动，不能只挑本版几个文件传。
+
+⚠ custom/vantage/ 三件套一个都不能漏：diy-part1.sh 里是「存在 + marker」
+   硬校验，漏一个会在 #16 直接 exit 1。全量包已含。
+
+— 口径 —
+增量包 = 截至 v35 所有「改动 + 新增」文件（含 v32/v33/v34），体积小。
+适用: 线上已正确上传 7581-31，想一次补齐到 v35。
+
+⚠ 上传后请执行（cp -a 合并不会删旧文件）：
+    rm -f files/etc/config/igmpproxy
+  （v33 起该包已移除；全量包已不含，固件里 uci-defaults 也会运行期删）
+
+⚠ 主题与统计界面是编译期改动，**必须重编**才会生效。刷完浏览器 Ctrl+F5
+   或开无痕窗口（LuCI 用 ?v= 缓存旧 CSS）。
+
+⚠ 现机 LAN 是 172.100.10.0/24、M3U 在 .254，而出厂默认是 192.168.1.1。
+   刷机不勾「保留配置」会改回去，届时 M3U 源和自己都连不上，记得改回。
+
+⚠ https:// 打开 LuCI 时 ttyd 的 http iframe 会被浏览器 mixed-content 拦截，
+   改用 http:// 或给 ttyd 配 ssl=1 + 证书；详见 tools/终端_现机修复.sh。
+
+— 文件清单（字节）—
+    167169  .github/workflows/build-ponwrt.yml
+     16761  README.md
+     42305  configs/fiberhome_hg5585f-ct.config
+     42679  configs/nokia_xg-040g-md-ubi.config
+      3721  custom/README.md
+    124947  custom/vantage/app.css
+     21058  custom/vantage/firewall.js
+    281428  custom/vantage/overview.js
+     90728  diy-part1.sh
+      4549  files/etc/config/rtp2httpd
+      2545  files/etc/config/ttyd
+      4870  files/etc/hotplug.d/net/99-bridge-multicast
+      1150  files/etc/init.d/zz-ipv6-off
+      2279  files/etc/multicast-allow.nft
+      8584  files/etc/uci-defaults/99-zz-igmp-snooping
+      8812  files/etc/uci-defaults/99-zz-iptv-vlan
+      3159  files/etc/uci-defaults/99-zz-theme-fallback
+       669  files/etc/uci-defaults/99-zz-wifisync
+       732  files/etc/uci-defaults/99-zzz-ipv6-off
+     12904  files/etc/uci-defaults/99-zzz-services-boot
+      5642  files/usr/lib/lua/luci/controller/admin/wifisync.lua
+      6217  files/usr/lib/lua/luci/view/wifisync/index.htm
+      7048  files/usr/sbin/ipv6-off-apply
+     10640  scripts/check-upstream.sh
+     15777  scripts/gen-release-notes.py
+      2447  tools/FCC_现机修复.sh
+      8804  tools/IPTV_只读核查.sh
+     13728  tools/IPTV_现机配置.sh
+      9999  tools/IPv6_现机关闭.sh
+      1639  tools/主题_现机切换.sh
+     15911  tools/服务_现机一键.sh
+     11885  tools/服务状态_现机一键.sh
+      6943  tools/组播_现机一键.sh
+      6906  tools/终端_现机修复.sh
+    149913  固件修复与配置总览.md
+
+只传一个即可；推荐拿不准时传 7581-35-全量.zip。
+现机立刻可用：sh tools/终端_现机修复.sh ; sh tools/主题_现机切换.sh status
+              sh tools/IPTV_现机配置.sh（v34 的 rtp2httpd / VLAN / Querier）
+固定动作：sh scripts/check-upstream.sh（只读，两层上游比对）
+命名规范见仓库 固件修复与配置总览.md「交付包命名规范」。
+历史 7581-34-* 及更早所有 zip 一律作废，以 7581-35-*.zip 为准。

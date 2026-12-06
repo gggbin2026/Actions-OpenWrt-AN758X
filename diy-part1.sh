@@ -2,7 +2,7 @@
 # ================================================================
 # diy-part1.sh —— 只做一件事：拉取可选插件到 package/custom
 # 2026-11-22 修复：PON 界面用 luci-app-onu（每次全新 clone naoki66 仓库 main 最新提交）；
-#                  qwe-qaq/luci-app 补拷 luci-app-igmpproxy（用户要求组播双代理保留）。
+#                  qwe-qaq/luci-app 补拷 natmode / pon-status（v33 起不再拷 igmpproxy）。
 # 运行目录: ponwrt 源码根目录（feeds 安装之后、加载 .config 之前）
 #
 # 用法：把需要的插件开关改成 true，再到 configs/<机型>.config 里
@@ -35,8 +35,8 @@ CUSTOM_DIR="${GITHUB_WORKSPACE:-$PWD}/custom"
 #   ★ 2026-11-23：DDNS 只留花生壳，Lucky 整组移除（ADD_LUCKY=false）
 #   ★ 2026-11-23 插件去重：测速只留 FastNet（Homebox 移除）；
 #     5 个「白开且重复」的 ADD_* 开关置 false，避免白 clone。
-#   ★ 用户复核：组播代理 omcproxy + igmpproxy **两个都保留**，
-#     monorepo 拷包列表恢复为 3 个；IGMP Snooping 由首启脚本开启。
+#   ★ v33（2026-12-05）：igmpproxy 与 rtp2httpd 抢 IGMP 加入，整组移除；
+#     monorepo 拷包列表由 3 个收敛为 2 个；IGMP Snooping 由首启脚本开启。
 #   feeds（packages + luci），本脚本不 clone，只在 configs/<机型>.config 里写 =y；
 #   若 defconfig 报「dependency ... does not exist」，说明该 feed 不带这个包，
 #   看 Validate configuration 的 warning，不要在这里补第三方源。
@@ -94,8 +94,8 @@ ADD_GECOOSAC=true      # ★ 仅 040G-MD 生效（段内按 PROFILE 判定），
 ADD_DDNS=true          # ★ ddns-scripts + luci-app-ddns（官方 feeds 自带，无需 clone，只写 config）
 ADD_NFT_QOS=true       # ★ nft-qos + luci-app-nft-qos（官方 packages/luci feeds 自带，无需 clone，只写 config）
 ADD_HOMEBOX=true       # ★ 2026-11-24 用户要求恢复：Homebox 默认自启 :3300，三件套已回位
-ADD_VANTAGE=false      # ★ v25 移除：luci-app-vantage 仪表盘 app（遮挡/裁切来源，不再编入）
-ADD_VANTAGE_THEME=true # ★ v25 新增：luci-theme-vantage 主题（外壳/登录页/Ctrl+K），只依赖 +luci-base
+ADD_VANTAGE=true       # ★ v35 恢复：luci-app-vantage 统计界面/仪表盘 app（只要统计结果及界面）
+ADD_VANTAGE_THEME=false # ★ v35 停用：用户要回上游 ARGON 主题，不要 Vantage 主题外壳（代码保留可逆）
 ADD_EASYTIER=false     # ★ 去重：与 Tailscale 同为异地组网，两者 config 都无 =y → 都关（省 Rust 编译）
 ADD_POWEROFF=true      # luci-app-poweroffdevice（关机）
 ADD_OWQ_WOL=true       # luci-app-owq-wol（网络唤醒，依赖 etherwake）
@@ -159,19 +159,19 @@ clone() {  # clone <url> <dir> [branch]
 #   luci-app/
 #   ├── luci-app-natmode/
 #   ├── luci-app-pon-status/
-#   └── luci-app-igmpproxy/   ← ★ 2026-11-23 用户复核：组播双代理都保留，恢复拷入
+#   └── luci-app-igmpproxy/   ← 目录可能还在，但 v33 起**不再拷入**
 #
-# ⚠ 三个都拷：igmpproxy 是用户明确要保留的 IPv4 组播代理，
-#   缺了它 config 里的 =y 会被 defconfig 静默剔除，LuCI 少一张配置页。
+# ⚠ v33 只拷两个：igmpproxy 的 LuCI 配置页已随本体一起移除
+#   （config 里两行 =y 改成 is not set，defconfig 不会再找它）。
 # =========================================================
 if [ "$ADD_LUCI_APP" = "true" ]; then
   LUCI_APP_URL="https://github.com/qwe-qaq/luci-app"
   LUCI_APP_TMP="$(mktemp -d)/luci-app"
   if ! clone "$LUCI_APP_URL" "$LUCI_APP_TMP" main; then
-    echo "::error::qwe-qaq/luci-app 拉取失败，natmode / pon-status / igmpproxy 会被 defconfig 剔除"
+    echo "::error::qwe-qaq/luci-app 拉取失败，natmode / pon-status 会被 defconfig 剔除"
     exit 1
   fi
-  for p in luci-app-natmode luci-app-pon-status luci-app-igmpproxy; do
+  for p in luci-app-natmode luci-app-pon-status; do
     if [ ! -f "$LUCI_APP_TMP/$p/Makefile" ]; then
       echo "::error::$LUCI_APP_TMP/$p/Makefile 不存在，包无法被索引"
       exit 1
@@ -606,84 +606,105 @@ if [ "$ADD_HOMEBOX" = "true" ]; then
   fi
 fi
 
-# --- luci-theme-vantage（LuCI 主题，v25 起是唯一界面主题）-------------------
+# --- 主题 / 统计界面（v35：ARGON 主题 + Vantage 统计 app）--------------------
 # 上游 anothaDev/luci-theme-vantage v1.1.1 同一个仓库提供三个包：
-#   luci-theme-vantage      → 主题（外壳/侧边栏/登录页/Ctrl+K/明暗模式）  ✅ 本段只装它
-#   luci-app-vantage        → 实时网络仪表盘 app（另一个包）              ❌ v25 已移除
-#   luci-app-vantage-aps    → 配对其它 AP 的扩展                          ❌ 不装
+#   luci-theme-vantage      → 主题外壳（侧边栏/登录页/Ctrl+K/明暗）  ❌ v35 明确不装
+#   luci-app-vantage        → 实时网络统计界面/仪表盘 app            ✅ v35 只装它
+#   luci-app-vantage-aps    → 配对其它 AP 的扩展                      ❌ 不装
 #
-# ★ 为什么 v25 改成「要主题、不要 app」：
-#   v21~v24 装的是 app、主题用 ARGON，两边 CSS 打架（ARGON 用 ID+伪类把
-#   #vt-app 强制 flex 化、全局 h2/h3 变标题条）→ 分组标题压字、卡片裁切。
-#   现在两个冲突源同时去掉：app 不编、ARGON 不编，仪表盘兼容层整套撤销，
-#   从根上不再有样式冲突。主题本身只依赖 +luci-base，可独立工作。
+# ★ 用户 2026-12-05 明确：Vantage **主题不要了**，换回上游仓库那个 ARGON 主题；
+#   「加这个 vantage 什么的那统计界面就行，只看统计结果及界面」。
+#   → 主题符号 CONFIG_PACKAGE_luci-theme-argon=y 走 PonWrt feeds（上游
+#     qwe-qaq 的 configs 也是直接 =y、diy 里无 argon clone，证明 feed 自带），
+#     本文件不需要为 ARGON clone 任何东西。
+#   → 统计 app 仍从 anothaDev 仓库拷 luci-app-vantage 一个目录，锁 v1.1.1。
 #
-# ★ 主题如何生效（不需要我们手写 uci-defaults）：
-#   上游 root/etc/uci-defaults/30_luci-theme-vantage 会注册
-#     luci.themes.Vantage=/luci-static/vantage
-#   并在条目为新增、且非 PKG_UPGRADE 时设
-#     luci.main.mediaurlbase=/luci-static/vantage
-#   包还自带 /etc/config/vantage_theme（明暗/登录页/布局等）、
-#   ucode/template/themes/vantage/{header,footer,sysauth}.ut、rpcd ACL。
-#   中文包名是 luci-i18n-vantage-theme-zh-cn（LUCI_BASENAME:=vantage-theme，
-#   po/zh_Hans/vantage-theme.po），不是 app 的 luci-i18n-vantage-zh-cn。
+# ⚠ 这正是 v21~v24 的组合，而 ARGON 与 app 的 CSS 会打架：
+#   ARGON admin.css:429 用 ID+伪类把仪表盘根 #vt-app 强制 flex 化（特异性
+#   (1,2,1)），app 自己的 .vt-app (0,1,0) 完全赢不了 → 卡片错位、标题压字、
+#   右侧裁切；ARGON base.css 的全局 h2/h3 标题条再把内容往下推。
+#   ★ 所以 v35 把 v24 的静态兼容层整套恢复（custom/vantage/ 三件套）：
+#       · app.css 末尾 VT_ARGON_FIX_V2：全部用 #vt-app（ID）+ !important
+#         撤销 flex/标题条/裁切，与主题版本、CSS 加载顺序、:has() 支持无关
+#       · overview.js / firewall.js 的 VT_CSS_FALLBACK_V2：上游只用
+#         document.adoptedStyleSheets 注入 CSS，浏览器不支持时整个统计界面
+#         没有样式（只剩 ARGON，看起来像错乱）；现在自动退回普通 <style>
+#     静态文件整体 cp 覆盖包源码，反复编译逐字节相同，不再 heredoc/sed 现场拼。
 #
-# ⚠ 已知风险与兜底：恩山 8497992 帖有人反馈「更新后台进不去」。最可能的
-#   成因是跨版本 sysupgrade 勾了「保留配置」，旧 /etc/config/luci 里
-#   mediaurlbase 仍指向已删除的 /luci-static/argon → 目录不存在 → 白屏。
-#   主题包的 30_ 脚本在 PKG_UPGRADE=1 时不改 mediaurlbase，所以本仓库补了
-#   files/etc/uci-defaults/99-zz-theme-fallback（99-zz 在 30_ 之后执行）：
-#   检测目标目录不存在就自愈切到 Vantage → Bootstrap，并清失效的 Argon 注册。
-#   Bootstrap 必须保留：既是 LuCI 基础主题，也是主题包 postrm 的回退目标。
-#
-# ★ 锁 v1.1.1 tag，不跟 main 漂移；结构与中文 po 逐项护栏，缺一即早退，
-#   避免编出一个没有模板/注册脚本的半残主题。
+# ⚠ Argon 主题包自带 uci-defaults 会注册 luci.themes.Argon 并设
+#   luci.main.mediaurlbase=/luci-static/argon。跨版本「保留配置」升级时旧
+#   /etc/config/luci 可能还指向已删除的 /luci-static/vantage → 白屏，
+#   由 files/etc/uci-defaults/99-zz-theme-fallback 自愈（v35 已改 Argon 口径）。
 # ------------------------------------------------------------------------
+
+# ① Vantage 主题外壳：v35 停用。整段保留只为可逆，false 时一行都不执行。
 if [ "$ADD_VANTAGE_THEME" = "true" ]; then
+  echo "::warning::ADD_VANTAGE_THEME 被打开 —— v35 用 ARGON 主题，不要 Vantage 主题外壳"
   VT_TMP="$(mktemp -d)/vantage-theme"
   if ! clone https://github.com/anothaDev/luci-theme-vantage "$VT_TMP" v1.1.1 \
      || [ ! -f "$VT_TMP/luci-theme-vantage/Makefile" ]; then
-    echo "::error::luci-theme-vantage v1.1.1 拉取失败或结构变化（本版唯一主题，直接早退）"
+    echo "::error::luci-theme-vantage v1.1.1 拉取失败或结构变化"
     exit 1
   fi
   VT_SRC="$VT_TMP/luci-theme-vantage"
   for f in Makefile \
            root/etc/uci-defaults/30_luci-theme-vantage \
-           root/etc/config/vantage_theme \
-           root/usr/share/rpcd/acl.d/luci-theme-vantage.json \
-           ucode/template/themes/vantage/header.ut \
-           ucode/template/themes/vantage/footer.ut \
-           ucode/template/themes/vantage/sysauth.ut \
-           htdocs/luci-static/vantage/vantage.css \
            po/zh_Hans/vantage-theme.po; do
-    [ -f "$VT_SRC/$f" ] || {
-      echo "::error::luci-theme-vantage v1.1.1 缺 $f（上游改结构了？）"
-      exit 1
-    }
+    [ -f "$VT_SRC/$f" ] || { echo "::error::luci-theme-vantage v1.1.1 缺 $f"; exit 1; }
   done
-  grep -q 'LUCI_DEPENDS:=+luci-base' "$VT_SRC/Makefile" \
-    || { echo "::error::主题依赖结构变了（应只依赖 +luci-base，不该拖 app）"; exit 1; }
-  grep -q 'LUCI_BASENAME:=vantage-theme' "$VT_SRC/Makefile" \
-    || { echo "::error::LUCI_BASENAME 变了，中文包会叫错名字"; exit 1; }
-  grep -qF 'luci.main.mediaurlbase=/luci-static/vantage' "$VT_SRC/root/etc/uci-defaults/30_luci-theme-vantage" \
-    || { echo "::error::上游注册脚本不再设置 mediaurlbase，主题可能不生效"; exit 1; }
-
   rm -rf "$PKG_DIR/luci-theme-vantage"
   cp -a "$VT_SRC" "$PKG_DIR/luci-theme-vantage"
-  echo "✅ 已拷贝: luci-theme-vantage v1.1.1（唯一界面主题）"
-  echo "ℹ 注册: 30_luci-theme-vantage → luci.themes.Vantage + mediaurlbase=/luci-static/vantage"
-  echo "ℹ 兜底: files/etc/uci-defaults/99-zz-theme-fallback（保留配置时自愈）"
+  echo "✅ 已拷贝: luci-theme-vantage v1.1.1（可逆开关，v35 默认不走这里）"
   rm -rf "$VT_TMP"
 fi
 
-# ★ v25：luci-app-vantage 及其静态兼容层已整体撤销。
-#   不再 clone app 目录、不再注入 custom/vantage/*、不再有 V2 CSS / loadCss 兜底。
-#   若哪天要恢复 app：把 ADD_VANTAGE 改回 true、补回 configs 两行 =y，
-#   并把 v24 包的 custom/vantage/ 三件套与 diy 的静态覆盖段一起恢复。
+# ② Vantage 统计界面 app —— v35 唯一启用的那个包
+# 上游自带 po/zh_Hans/vantage.po（完整简体中文），luci.mk 据此生成
+#   luci-i18n-vantage-zh-cn（LUCI_LC_ALIAS.zh_Hans=zh-cn）。
+# 依赖已核对底座 pbs05/ponwrt master：rpcd / rpcd-mod-ucode /
+#   ucode-mod-{fs,uci,ubus,rtnl,nl80211} 全部真实存在。
 if [ "$ADD_VANTAGE" = "true" ]; then
-  echo "::error::ADD_VANTAGE 又被打开了 —— v25 起不要仪表盘 app（与 Vantage 主题不是同一个包）；"
-  echo "        configs 里 luci-app-vantage / luci-i18n-vantage-zh-cn 仍是 is not set，且静态兼容层已删除"
-  exit 1
+  VT_TMP="$(mktemp -d)/vantage"
+  if clone https://github.com/anothaDev/luci-theme-vantage "$VT_TMP" v1.1.1 \
+     && [ -f "$VT_TMP/luci-app-vantage/Makefile" ]; then
+    VT_MK="$VT_TMP/luci-app-vantage/Makefile"
+    grep -q 'LUCI_DEPENDS.*rpcd-mod-ucode' "$VT_MK" \
+      || { echo "::error::luci-app-vantage Makefile 依赖结构变了，请核对 v1.1.1"; exit 1; }
+    [ -f "$VT_TMP/luci-app-vantage/po/zh_Hans/vantage.po" ] \
+      || { echo "::error::缺 po/zh_Hans/vantage.po，中文包生成不了"; exit 1; }
+    [ -f "$VT_TMP/luci-app-vantage/root/usr/share/luci/menu.d/zz-luci-app-vantage.json" ] \
+      || { echo "::error::缺 menu.d 注册文件，统计界面菜单不会出现"; exit 1; }
+    rm -rf "$PKG_DIR/luci-app-vantage" && cp -r "$VT_TMP/luci-app-vantage" "$PKG_DIR/"
+    # 双保险：绝不能把主题外壳带进来（set -e 下用无条件 rm 更稳）
+    rm -rf "$PKG_DIR/luci-theme-vantage" 2>/dev/null || true
+    echo "✅ 已拷贝: luci-app-vantage（统计界面，含 zh_Hans 中文 po；主题未拷贝）"
+
+    # ★ v35：恢复 v24 的静态兼容层，根治 ARGON × 统计界面的遮挡/裁切
+    VT_HTDOCS="$PKG_DIR/luci-app-vantage/htdocs/luci-static/resources"
+    for pair in \
+      "vantage/app.css:$VT_HTDOCS/vantage/app.css" \
+      "vantage/overview.js:$VT_HTDOCS/view/vantage/overview.js" \
+      "vantage/firewall.js:$VT_HTDOCS/view/vantage/firewall.js"
+    do
+      src="$CUSTOM_DIR/${pair%%:*}"
+      dst="${pair#*:}"
+      [ -f "$src" ] || { echo "::error::缺静态覆盖文件 $src（统计界面修复无法生效）"; exit 1; }
+      [ -f "$dst" ] || { echo "::error::上游缺 $dst（v1.1.1 结构变了？）"; exit 1; }
+      cp "$src" "$dst" || { echo "::error::覆盖 $dst 失败"; exit 1; }
+      echo "✅ 统计界面静态覆盖: ${pair%%:*}"
+    done
+    grep -qF 'VT_ARGON_FIX_V2' "$VT_HTDOCS/vantage/app.css" \
+      || { echo "::error::custom/vantage/app.css 缺 V2 兼容层"; exit 1; }
+    grep -qF 'VT_CSS_FALLBACK_V2' "$VT_HTDOCS/view/vantage/overview.js" \
+      || { echo "::error::custom/vantage/overview.js 缺 loadCss 兜底"; exit 1; }
+    grep -qF 'VT_CSS_FALLBACK_V2' "$VT_HTDOCS/view/vantage/firewall.js" \
+      || { echo "::error::custom/vantage/firewall.js 缺 loadCss 兜底"; exit 1; }
+    echo "✅ Vantage 统计界面：ARGON 兼容层 V2 已编入（布局复原 / 标题条 / 加载兜底）"
+    rm -rf "$VT_TMP"
+  else
+    echo "::error::luci-app-vantage 拉取失败或结构变化（v1.1.1），直接早退"
+    exit 1
+  fi
 fi
 
 # --- SmartDNS【本版已移除】-------------------------------------------
@@ -1231,7 +1252,8 @@ if [ "$ADD_AIROHA_NPU" = "true" ] && [ ! -d "$PKG_DIR/luci-app-airoha-npu" ]; th
   exit 1
 fi
 # natmode / pon-status 来自 qwe3017/luci-app（config 里也是 =y）
-for p in luci-app-natmode luci-app-pon-status luci-app-igmpproxy; do
+# v33：luci-app-igmpproxy 已从 config 移除，不再参与索引校验
+for p in luci-app-natmode luci-app-pon-status; do
   if [ "$ADD_LUCI_APP" = "true" ] && [ ! -d "$PKG_DIR/$p" ]; then
     echo "::error::$p 未拉到，config 里的 =y 会被 defconfig 剔除"
     exit 1
@@ -1386,8 +1408,8 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
   REQUIRED=""
   [ "$ADD_AIROHA_NPU" = "true" ] && REQUIRED="$REQUIRED luci-app-airoha-npu"
   if [ "$ADD_LUCI_APP" = "true" ]; then
-    # 用户复核：组播双代理都保留，igmpproxy 一并校验索引（拷包失败要在这里报出来）
-    REQUIRED="$REQUIRED luci-app-natmode luci-app-pon-status luci-app-igmpproxy"
+    # v33：igmpproxy 整组移除，只校验仍编入的两个包
+    REQUIRED="$REQUIRED luci-app-natmode luci-app-pon-status"
   fi
   [ "$ADD_ONU" = "true" ] && REQUIRED="$REQUIRED luci-app-onu"
   # naoki66/luci-app-airoha feed：只校验有实体目录的包本体；中文包由 luci.mk 按 po 动态生成

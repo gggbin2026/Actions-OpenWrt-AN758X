@@ -1,0 +1,40 @@
+# /etc/config/ttyd —— 网页终端（系统 → 终端 / Terminal）出厂配置 · v35
+# ---------------------------------------------------------------------------
+# 现机症状：LuCI 里点开终端，iframe 提示「无法连接」。
+#
+# 拉 openwrt/packages utils/ttyd/files/ttyd.init 与 openwrt/luci
+# applications/luci-app-ttyd/.../view/ttyd/term.js 逐行核对，链路是：
+#
+#   init.d:  config_get_bool enable  -> [ "$enable" = 0 ] && return 1
+#            [ -z "$command" ]       && return 1        ← 缺 command 直接不建实例
+#            ${interface:+-i $interface}                ← 绑定单个接口的 IP
+#   term.js: var port = uci.get_first('ttyd','ttyd','port') || '7681'
+#            iframe.src = 'http://' + window.location.hostname + ':' + port
+#
+# 所以「无法连接」有四个真因，本文件一次堵死前三个：
+#
+#   ① 旧 overlay / LuCI 保存后缺 command，或 enable=0 → procd 不建实例
+#      （和 rtp2httpd 的 disabled=1 / Homebox 的命名 section 是同一类坑）
+#   ② 官方默认 option interface '@lan' 让 ttyd 只监听 br-lan 的 IP；
+#      而 iframe 用的是浏览器地址栏里的 window.location.hostname。
+#      两者不一致（域名 / 备用 IP / 保留配置后 LAN 段变了 / 通过别的地址
+#      访问 LuCI）就连不上 —— 这正是「提示无法连接」最常见的一种。
+#      ★ v35 不写 interface：ttyd 监听 0.0.0.0:7681，任何 hostname 都能连。
+#        安全性由防火墙保证：99-zzz-services-boot 显式只放行 LAN，
+#        WAN zone 的 input 默认 REJECT，不会把终端暴露到公网。
+#   ③ port 不写时虽与前端默认一致，但显式写 7681 便于核查和排错
+#      （term.js 明确不支持 port=0 随机端口）。
+#   ④ 若用 https:// 打开 LuCI，iframe 是 http:// → 浏览器 mixed content
+#      拦截，也会显示「无法连接」。这是浏览器策略，不是服务故障；
+#      见 tools/终端_现机修复.sh 的诊断输出与 README 说明。
+#
+# ⚠ 刻意不写：option interface（绑定接口，见上）、option credential
+#   （Basic Auth 会让 iframe 反复弹框）、option readonly / url_arg /
+#   check_origin（默认值已最宽松，写了反而可能引入歧义）。
+#   command 固定 /bin/login，与官方 ttyd.config 一致，登录后是 root shell。
+# ---------------------------------------------------------------------------
+
+config ttyd
+	option enable '1'
+	option port '7681'
+	option command '/bin/login'

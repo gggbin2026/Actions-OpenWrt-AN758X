@@ -1,0 +1,10 @@
+#!/bin/sh
+# 99-zz-wifisync —— 「网络 → 双频同步设置」首启准备
+#   · 清 LuCI 索引/模块缓存，保证新增 controller 的菜单首次开机就出现
+#   · 两台机型都执行；Nokia XG-040G-MD 无 WiFi 时页面只会提示，不报错
+#   · 不写 ::error:: / ::warning::，不阻断开机
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || :
+[ -d /tmp/luci-modulecache ] && rm -rf /tmp/luci-modulecache/* 2>/dev/null || :
+[ -d /tmp/luci-templatecache ] && rm -rf /tmp/luci-templatecache/* 2>/dev/null || :
+logger -t wifisync "✅ 双频同步设置就绪：菜单在 网络 → 双频同步设置" 2>/dev/null || :
+exit 0

@@ -25,7 +25,7 @@
 #   若你要「每个口都收全量组播」→ 把 ALL_PORTS_MROUTER 改成 2
 #   （组播会泛洪到所有端口，snooping 的隔离效果就没了，高码率 IPTV
 #     会打满 WiFi，按需开）。桥自身端口固定设 2，保证本机
-#   igmpproxy / omcproxy / rtp2httpd 能收到所有组播。
+#   omcproxy / rtp2httpd 能收到所有组播（v33 起 igmpproxy 已移除）。
 #
 # 2026-12-01 追加（用户要求「STP 别开，速度慢」）：
 #   每次桥出现时**顺便**把 /sys/class/net/<br>/bridge/stp_state 写成 0。

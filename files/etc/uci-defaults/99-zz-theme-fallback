@@ -1,41 +1,55 @@
 #!/bin/sh
-# 99-zz-theme-fallback —— v25 换主题后，防止 LuCI 指向已不存在的主题目录
+# ============================================================================
+# 99-zz-theme-fallback —— v35 主题自愈（ARGON 主题口径）
 #
-# 本版移除 luci-theme-argon，改装 luci-theme-vantage。主题包自带
-#   root/etc/uci-defaults/30_luci-theme-vantage
-# 会注册 luci.themes.Vantage 并在「条目为新增且非 PKG_UPGRADE」时设
-#   luci.main.mediaurlbase=/luci-static/vantage
+# 用户 2026-12-05：「vantage 主题不要了，还是用上游仓库那个 arpon 什么的主题，
+# 加这个 vantage 什么的那统计界面就行」→ 主题换回 ARGON（feed 自带，
+# CONFIG_PACKAGE_luci-theme-argon=y），统计界面单独装 luci-app-vantage app。
 #
-# 但跨版本 sysupgrade 勾「保留配置」时，旧 /etc/config/luci 里的
-# mediaurlbase 仍是 /luci-static/argon —— 目录已不在固件里，LuCI 会白屏 /
-# 样式全丢（恩山帖「更新后台进不去」最可能的成因）。30_ 脚本在
-# PKG_UPGRADE=1 时不动 mediaurlbase，所以这里补一道自愈。
+# 跨版本 sysupgrade 勾「保留配置」时，旧 /etc/config/luci 里
+#   luci.main.mediaurlbase 可能是 /luci-static/vantage（v25~v34 的主题），
+# 而 v35 固件里这个目录已经不存在 → LuCI 白屏 / 样式全丢
+# （恩山帖「更新后台进不去」最可能的成因）。主题包的 uci-defaults 在
+# PKG_UPGRADE=1 时通常不改 mediaurlbase，所以这里补一道自愈。
 #
-# 本脚本 99-zz 开头，在主题包的 30_ 之后执行；只在「指向的目录不存在」
-# 或「Vantage 未注册」时才动手，正常启动零改动、不覆盖管理员自选主题。
+# 本脚本 99-zz 开头，在主题包 30_ 之后执行：
+#   ① 遍历 luci.themes，删掉所有指向不存在目录的失效注册（通用，不硬编码主题名）
+#   ② mediaurlbase 指向的目录不存在时，按 ARGON → Bootstrap 顺序自愈
+#   ③ 不猜测、不强行补注册主题名 —— 主题包自带 uci-defaults 负责注册，
+#      这里只保证 mediaurlbase 指向一个真实存在的目录
+# 正常启动零改动、不覆盖管理员在「系统 → 语言与界面」里自选的主题。
+# ============================================================================
 set -u
 log() { logger -t theme-fallback "$1" 2>/dev/null || echo "$1"; }
 
 CHANGED=0
 MEDIA="$(uci -q get luci.main.mediaurlbase 2>/dev/null)"
 
-# 1) 清掉指向已移除主题的注册项（Argon 已不编入，条目留着只会误导 LuCI）
-for t in Argon; do
-  v="$(uci -q get luci.themes.$t 2>/dev/null)"
-  if [ -n "$v" ]; then
-    case "$v" in
-      /luci-static/*)
-        [ -d "/www$v" ] || {
-          uci -q delete "luci.themes.$t"
-          CHANGED=1
-          log "删除失效主题注册 $t=$v"
-        }
-        ;;
-    esac
-  fi
-done
+# 1) 清掉所有指向已删除主题目录的注册项（Vantage 主题外壳已不编入）
+#    ★ 用重定向而非管道：管道里的 while 是子 shell，CHANGED / uci delete
+#      的状态回不到主 shell。这里必须让「正常启动零改动」成立。
+THEME_LIST="$(mktemp 2>/dev/null || echo /tmp/.theme-list.$$)"
+uci -q show luci.themes 2>/dev/null > "$THEME_LIST"
+while IFS= read -r line; do
+  case "$line" in
+    luci.themes.*=*)
+      name="${line#luci.themes.}"; name="${name%%=*}"
+      val="${line#*=}"; val="${val#\'}"; val="${val%\'}"
+      case "$val" in
+        /luci-static/*)
+          if [ ! -d "/www$val" ]; then
+            uci -q delete "luci.themes.$name"
+            CHANGED=1
+            log "删除失效主题注册 $name=$val"
+          fi
+          ;;
+      esac
+      ;;
+  esac
+done < "$THEME_LIST"
+rm -f "$THEME_LIST"
 
-# 2) mediaurlbase 指向的目录必须真实存在，否则切到 Vantage → Bootstrap
+# 2) mediaurlbase 指向的目录必须真实存在，否则切到 ARGON → Bootstrap
 OK=0
 if [ -n "$MEDIA" ]; then
   case "$MEDIA" in
@@ -43,22 +57,14 @@ if [ -n "$MEDIA" ]; then
   esac
 fi
 if [ "$OK" != 1 ]; then
-  for cand in /luci-static/vantage /luci-static/bootstrap; do
+  for cand in /luci-static/argon /luci-static/bootstrap; do
     if [ -d "/www$cand" ]; then
       uci -q set luci.main.mediaurlbase="$cand"
       CHANGED=1
-      log "mediaurlbase 由 '${MEDIA:-<空>}' 自愈为 $cand"
+      log "mediaurlbase 由 '${MEDIA:-<空>}' 自愈为 $cand（v35 ARGON 主题口径）"
       break
     fi
   done
-fi
-
-# 3) 主题文件在却没注册（保留配置盖掉了 30_ 的结果）→ 补注册，
-#    让「系统 → 语言与界面」里能看见 Vantage
-if [ -d /www/luci-static/vantage ] && [ -z "$(uci -q get luci.themes.Vantage 2>/dev/null)" ]; then
-  uci -q set luci.themes.Vantage=/luci-static/vantage
-  CHANGED=1
-  log "补注册 luci.themes.Vantage"
 fi
 
 if [ "$CHANGED" = 1 ]; then

@@ -246,7 +246,7 @@ done
 command -v fw4 >/dev/null 2>&1 && fw4 reload >/dev/null 2>&1 && echo "  ✅ fw4 reload：rogue_dhcp / multicast_allow 两条 include 已加载"
 echo
 echo "  仍需手动配置：PassWall（订阅→选节点→勾启用）、花生壳 DDNS（Oray 账号）、"
-echo "                igmpproxy/omcproxy（组播上游二选一）、rtp2httpd 节目源（upstream_interface）"
+echo "                rtp2httpd 节目源（upstream_interface）；omcproxy 按需，igmpproxy 已移除"
 echo "  USB 打印 p910nd 已默认启用，插上打印机即用 :9100"
 
 # =====================================================================

@@ -186,7 +186,10 @@ log "  ② 禁止照搬（会破坏现状）："
 log "     - release_backup 默认 true  → 1.1GB 缓存文件回到下载页"
 log "     - profile=all 全机型        → 通用 config 未同步，去重校验直接失败"
 log "     - 固件打成 tar.zst          → 用户要两个裸 .itb 并列、无压缩包"
-log "     - ARGON 主题 / 仪表盘 app   → 已换 Vantage 主题且移除 app"
+log "     - 上游的其它主题 / luci-app-argon-config 设置页 / 上游旧 workflow
+       → v35 用 ARGON 主题本体（与上游 config 一致），但统计界面
+         luci-app-vantage 是本仓库独立加的；上游 workflow/config 是旧版，
+         覆盖等于回退（v25~v34 曾用 Vantage 主题，v35 已换回）"
 log "     - 上游 build-ponwrt.yml / warm-cache.yml / defconfig.sh / 两份主力 config"
 log "       → 上游是旧版，我们修得更多，覆盖等于回退"
 log "  ③ 上游 configs/an7581.config 新增 WED / FTTR 等通用符号：本仓库两份主力"

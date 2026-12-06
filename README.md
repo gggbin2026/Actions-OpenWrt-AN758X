@@ -4,7 +4,7 @@
 > Fork 自：[qwe-qaq/Actions-OpenWrt-AN758X](https://github.com/qwe-qaq/Actions-OpenWrt-AN758X)
 >
 > ⚠ **本仓库已重度定制，不是上游镜像**。上游 README 里「全部插件默认开启 /
-> `all` = 全机型 / 改两个通用 config / tag 每次覆盖旧 Release / ARGON 主题 /
+> `all` = 全机型 / 改两个通用 config / tag 每次覆盖旧 Release /
 > `tar.zst` 压缩包」这套介绍**早已不适用**，一切以本文件与
 > [`固件修复与配置总览.md`](固件修复与配置总览.md) 为准。
 
@@ -42,39 +42,100 @@ Actions → **Build PonWrt** → Run workflow：
 publish。`profile=all` **已停用**，选了会直接在配置校验处 `::error::` 早退。
 
 刷机前用 AN758x-Stock2UBI 备份原厂 flash 与 PON / 校准数据；跨版本 sysupgrade
-**不要勾「保留配置」**，否则旧 overlay 会盖掉账号、DNS、NTP、IPv6、主题等出厂默认。
+**不要勾「保留配置」**，否则旧 overlay 会盖掉账号、DNS、NTP、主题等出厂默认。
+> v32 起 IPv6 全关与 DHCP 租期 `2h` 由 `/etc/init.d/zz-ipv6-off` **每次开机复核**，
+> 即便误勾保留配置也会自动纠正；其余出厂默认仍以「不保留配置」为准。
 
 ## 出厂默认（两台完全一致）
 
 | 项 | 值 |
 |---|---|
 | 管理地址 | `http://192.168.1.1` · `root` / `admin` · SSH :22 |
-| 主题 / 语言 | **Vantage 主题**（不含仪表盘 app）/ 简体中文；Bootstrap 仅作 fallback，ARGON 不编 |
+| 主题 / 语言 | **ARGON 主题**（v35 换回上游同款，feed 自带）/ 简体中文；Bootstrap 仅作 fallback；**Vantage 主题外壳不编** |
+| 统计界面 | **`luci-app-vantage`**（v35 恢复）：LuCI「状态 → 概览 / Dashboard」实时统计，只要统计结果及界面；与主题是两个独立包。已带 `VT_ARGON_FIX_V2` 兼容层，杜绝 ARGON 下的遮挡/裁切 |
 | 时区 / 时间 | Asia/Shanghai；**完整时间格式已勾**（`clock_timestyle=1` + 24 小时制） |
 | 内网 NTP | 本机 `192.168.1.1:123` 作服务端，DHCP option 42 自动下发 |
 | DNS | PassWall 独占（`chinadns-ng`）；SmartDNS 整组移除；`dnsmasq` 只发 DHCP + 缓存，不配上游 |
-| IPv6 | 全关（内核栈、DUID、ULA、WAN6、RA/DHCPv6/NDP）；DHCP **顺序分配 IP** 开启 |
+| IPv6 | **全关**：内核栈未编；启用 IPv6 / 委派前缀 / **IPv6 源路由 `sourcefilter`** / RA / DHCPv6 / NDP / ULA / 默认 DUID / WAN6 与 IPv6 隧道接口全部关闭；`zz-ipv6-off` 每次开机复核（跨版本保留配置也不会复活）。DHCP **顺序分配 IP** 开启 |
+| DHCP 租期 | **`2h`**（LuCI「网络 → 接口 → LAN → DHCP 服务器 → 常规设置 → 租期」） |
 | 无线 | 2.4G / 5G 信道均 `auto`；2.4G 20/40MHz 同支持，5G 160MHz；国家码 CN |
-| 组播 | 所有桥 IGMP Snooping + Querier（60s）、逐端口 mrouter/fast_leave、无线 to_unicast；`igmpproxy` + `omcproxy` 双代理保留（**别在同一上行同时启用**） |
+| 双频同步 | 「**网络 → 双频同步设置**」：一处填 SSID / 密码 / 加密，2.4G + 5G 所有无线接口同时生效；可填 5G 后缀分开命名（不改信道/频宽/国家码） |
+| 组播 | 所有桥 IGMP Snooping + Querier（60s）、逐端口 mrouter/fast_leave、无线 to_unicast；**`igmpproxy` 已整组移除**（与 `rtp2httpd` 抢 IGMP 加入），只留 `omcproxy`（ONU 硬依赖，默认不自动启用）。组播订阅由 rtp2httpd 自己完成 |
+| 组播防火墙 | **IGMP（IP 协议 2）+ 目的 `224.0.0.0/4` 的 UDP 已放行**：`multicast-allow.nft` 在 input 链（priority -10）显式 accept，fw4 原生规则 `mcast_allow_udp_fwd` 覆盖 forward；不挂独立 forward hook，避免绕过防火墙 |
+| IPTV VLAN（v34） | 两个 802.1Q 子接口 `pon0.2208` / `pon0.3801` → 桥 **`br-iptv`** → `network.iptv`（`proto none`，纯二层收组播）→ firewall zone `iptv`（input ACCEPT / forward REJECT）。见 `files/etc/uci-defaults/99-zz-iptv-vlan` |
+| IGMP Querier（v34） | 所有 bridge device 补 `multicast_querier=1` + `query_interval=6000`（60s）；sysfs 再写桥自身 `multicast_router=2`（无对应 UCI 选项）。**Snooping 开了没 Querier，MDB 约 125s 老化，IPTV 两分钟断流** |
+| rtp2httpd 启动 | 出厂 `disabled=0` / `list listen 4022` / 不写 `option verbose` / `upstream_interface=br-iptv`。`active with no instances` 不是端口被占，是 init.d 第 43 行读 `disabled=1` 直接 `return 1` |
 | STP（生成树） | **明确关闭**（所有桥 `stp=0` + `stp_state=0`），与 IGMP/DHCP Snooping 互不影响 |
 | DHCP Snooping | 已启用：桥层丢弃私设 DHCP 的 OFFER/ACK，有线和 WiFi 一视同仁 |
 | PassWall | 已装但**不自动启用**（不预置节点）：节点订阅 → 选节点 → 勾「启用」 |
-| 需手动启用 | 花生壳 DDNS、组播上游二选一、rtp2httpd 节目源 |
+| 需手动启用 | 花生壳 DDNS、rtp2httpd 节目源（M3U / `external_m3u`）、按需在 ONU 菜单启用 omcproxy 组播路径；VLAN 子接口是否已由 OLT 透传需按运营商核对 |
 | 开箱自启 | `cron` / `sysntpd` / Homebox(:3300) / rtp2httpd(:4022) / p910nd(:9100) / 上网时间控制 Plus / ttyd(:7681) |
 
 端口：22 / 53 / 80 / 123 / 1070 / 3300 / **4022** / 60650（仅 040G-MD 集客 AC）/ 7681 / 9100。
 集客 AC 控制器（`luci-app-gecoosac` 中文版）**只装在 040G-MD**，密码 `admin`，
 只管刷了集客固件的第三方 AP；5585F-CT 自带 WiFi 走原生无线，不受它管。
 
+### 网页终端（ttyd）「无法连接」速查（v35）
+
+LuCI「系统 → 终端」的 iframe 是 `http://<浏览器地址栏 hostname>:7681`
+（`luci-app-ttyd/term.js` 直接取 `window.location.hostname`）。四个真因：
+
+1. `/etc/config/ttyd` 缺 `command` 或 `enable=0` → 官方 init.d
+   `start_instance` 直接 `return 1`，procd 不建实例（`active with no instances`）。
+2. **官方默认 `option interface '@lan'` 让 ttyd 只监听 br-lan 的 IP**；
+   浏览器用域名 / 备用 IP / 升级后 LAN 段变了，就对不上 → 「无法连接」。
+   ★ v35 出厂配置**不写 interface**，监听 `0.0.0.0:7681`，
+   并由 `99-zzz-services-boot` 建 `firewall.ttyd_lan` 只放行 LAN，
+   WAN 由默认 REJECT 挡住，不会把终端暴露到公网。
+3. 显式写 `port '7681'`（`term.js` 不支持 `port=0` 随机端口）。
+4. 若用 **https://** 打开 LuCI，iframe 是 http:// → 浏览器 mixed content
+   拦截，也显示「无法连接」。改用 http://，或给 ttyd 配 `ssl`/证书并写 `ssl=1`。
+
+```sh
+sh tools/终端_现机修复.sh          # 诊断 + 修配置 + 起服务，不 reload network
+uci show ttyd
+grep -iE ':1E01 ' /proc/net/tcp*   # 7681 十六进制 1E01
+logread -e ttyd | tail -20
+```
+> 现机没装 `ss`，一律用 `/proc/net/tcp` 十六进制端口核查。
+
+### IPTV / rtp2httpd 排障速查（v34）
+
+现机 `active with no instances` 时按这个顺序看，别先怀疑端口：
+
+1. `uci get rtp2httpd.@rtp2httpd[0].disabled` —— **是 `1` 就是根因**。官方 init.d
+   `config_get_bool disabled; [ "$aux" = 1 ] && return 1`，procd 不建实例，
+   自然没有进程、没有监听、日志里也没有 `bind` 报错。
+2. `uci get rtp2httpd.@rtp2httpd[0].upstream_interface` —— 空则 IGMP Report
+   走默认路由（`pppoe-wan`）出公网，收不到 IPTV VLAN 组播。
+3. `logread -e rtp2httpd` —— 前台正确跑法是
+   `/usr/bin/rtp2httpd --noconfig -vv --listen 5141`（`-vv`，**不要** `--verbose 2`，
+   那是 no_argument 开关，多出的 `2` 会触发 `Unknown option! 63`）。
+4. 端口核查别用 `ss`（这台没装）：`grep -iE ':(0FB6|1414|1415) ' /proc/net/tcp*`，
+   4022=`0FB6`、5140=`1414`、5141=`1415`。**5140 是程序默认值，被 4022 覆盖后不监听**。
+5. `cat /sys/class/net/br-lan/bridge/multicast_querier` —— 必须是 `1`；
+   还要看 `multicast_router=2`（桥自身端口，否则 CPU 收不到组播）。
+6. `ps w | grep igmpproxy` —— v33 起该包已移除，还在跑就是旧固件／保留配置残留。
+
+两个一键脚本：`tools/IPTV_只读核查.sh`（只查不改）、
+`tools/IPTV_现机配置.sh`（改配置，不 reload network、不断 SSH）。
+
+> ⚠ 两个不同 VID 桥进同一个 `br-iptv` 等于合并二层广播域。若 2208 是组播 VLAN、
+> 3801 是点播/管理 VLAN，部分运营商下会串流或不通；遇到就拆成两个桥，
+> 只把组播那个给 `upstream_interface`。
+> ⚠ 刷机不勾「保留配置」会把 LAN 改回 `192.168.1.1`；若现机 LAN 是
+> `172.100.10.0/24`（M3U 在 `.254`），刷完记得改回来，否则 M3U 源失联。
+
 ## 内置插件（概览，精确清单由下载页从最终 `.config` 实读）
 
-- PON / 光猫：`luci-app-onu`、`luci-app-pon-status`、`luci-app-igmpproxy`、`luci-app-rtp2httpd`
+- PON / 光猫：`luci-app-onu`、`luci-app-pon-status`、`luci-app-rtp2httpd`（`luci-app-igmpproxy` 已于 v33 移除）
 - 硬件 / 状态：`luci-app-airoha-npu`、`luci-app-natmode`、PPE 硬件流卸载
 - 网络 / 代理：`luci-app-passwall`、`luci-app-ddns`（只留花生壳）、`luci-app-fastnet`、`luci-app-nft-qos`
 - 系统 / 工具：`luci-app-ttyd`、`taskplan`、`watchdog`、`accesscontrol-plus`、`homebox`、
-  `usb-printer`、`package-manager`、`系统 → 文件传输`（自托管，可传到 `/www`）
+  `usb-printer`、`package-manager`、`系统 → 文件传输`（自托管，可传到 `/www`）、
+  **`luci-app-vantage` 统计界面**
 - 已剔除：iStore、Lucky、OpenClash、MosDNS、SmartDNS、Tailscale、EasyTier、Fluent、OAF、
-  Airoha feed 四包、Vantage 仪表盘 app、ARGON 主题
+  Airoha feed 四包、**Vantage 主题外壳**（统计 app 保留）、`luci-app-argon-config` 设置页
 
 ## 仓库结构（已精简）
 
@@ -82,7 +143,7 @@ publish。`profile=all` **已停用**，选了会直接在配置校验处 `::err
 .github/workflows/   5 个工作流；build-ponwrt.yml 是主流程
 configs/             2 份主力机型 config（其余为上游遗留，不参与构建）
 files/               出厂默认脚本、nftables 片段、LuCI 页面（两台共用）
-custom/              Vantage / 集客 AC 的静态覆盖层（编译期 cp）
+custom/              Vantage 统计界面 V2 兼容层 / 集客 AC 菜单汉化（编译期 cp，反复编译逐字节一致）
 scripts/             构建、缓存、发布脚本 + check-upstream.sh
 tools/               已刷机用的一键脚本（原根目录散文件已归拢）
 README.md            本文件
@@ -130,7 +191,7 @@ SKIP_SOURCE=1 sh scripts/check-upstream.sh  # 只比配置层
 | `release_backup` 默认 `true` | 会让 1.1 GB 缓存文件回到下载页 |
 | `profile=all` 全机型 | 通用 config 未同步，会在去重校验处失败 |
 | 固件打成 `tar.zst` | 用户要求两个裸 `.itb` 并列、无压缩包 |
-| ARGON 主题 / 仪表盘 app | 已换 Vantage 主题，且 app 已移除 |
+| 上游 ARGON 的配置页 `luci-app-argon-config` / 其它主题 | 本版启用 ARGON 主题本体，但不编配置页；统计界面单独用 `luci-app-vantage`（上游没有） |
 | **固件源码直接切 `source=fork`** | DTS 要 MT7916 专用 NPU 固件、缓存全失效、WED 是实验特性，见下 |
 
 ### 内核 / 无线：已经吃到的，和暂时不吃的

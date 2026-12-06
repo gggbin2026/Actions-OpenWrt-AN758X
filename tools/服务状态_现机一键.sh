@@ -135,27 +135,44 @@ echo "  Lucky          : $(command -v lucky 2>/dev/null || echo '未安装（本
 echo "  DDNS providers : $(ls -1 /usr/share/ddns/default/*.json 2>/dev/null | wc -l) 个（期望仅 oray.com.json）"
 echo "  Homebox        : $(command -v homebox 2>/dev/null || echo '未安装（去重已移除）')"
 echo "  omcproxy       : $(command -v omcproxy 2>/dev/null || echo '未找到（旧固件）')"
-echo "  igmpproxy      : $(command -v igmpproxy 2>/dev/null || echo '未找到（旧固件／本版已恢复）')"
+echo "  igmpproxy      : $(command -v igmpproxy 2>/dev/null || echo '未安装（v33 已移除，符合预期）')"
 echo "  IGMP Snooping  : uci=$(uci -q get network.@device[0].igmp_snooping 2>/dev/null || uci -q get network.lan.igmp_snooping 2>/dev/null || echo '未设')"
 echo "                   sysfs=$(cat /sys/class/net/br-lan/bridge/multicast_snooping 2>/dev/null || echo 'br-lan 未建（首启正常）')"
 echo "  dnsmasq 进程   : $(pidof dnsmasq 2>/dev/null || echo '无')"
 echo "  → 期望: server 为空、PassWall 分流=chinadns-ng、劫持=1、chinadns-ng 有路径。"
 
 echo
-echo "==================== 5) 组播双代理 / IGMP Snooping 复查 ===================="
-echo "  本版口径：组播=omcproxy + igmpproxy 两个都保留；测速=FastNet；DDNS=花生壳；代理=PassWall"
+echo "==================== 5) 组播 / IGMP Snooping 复查（v33 口径）===================="
+echo "  本版口径：igmpproxy 已移除（与 rtp2httpd 抢 IGMP 加入）；只留 omcproxy（ONU 硬依赖）"
+echo "  组播订阅由 rtp2httpd 自己完成；防火墙放行 IGMP(协议2) + 224.0.0.0/4 UDP"
 
-# 组播双代理
+# igmpproxy 必须消失；omcproxy 必须在
 HAS_OMC=0; HAS_IGMP=0
-command -v omcproxy >/dev/null 2>&1 && HAS_OMC=1
+command -v omcproxy  >/dev/null 2>&1 && HAS_OMC=1
 command -v igmpproxy >/dev/null 2>&1 && HAS_IGMP=1
-if [ "$HAS_OMC" = "1" ] && [ "$HAS_IGMP" = "1" ]; then
-  echo "  ✅ 两个组播代理都在（omcproxy / igmpproxy）"
-  echo "  ⚠ 别同时在同一上行接口启用：IPv4 IPTV 用 igmpproxy，ONU 菜单组播路径用 omcproxy"
+if [ "$HAS_IGMP" = "0" ]; then
+  echo "  ✅ igmpproxy 未安装（v33 预期状态，不会与 rtp2httpd 抢组播）"
 else
-  echo "  ⚠ 组播代理不全：omcproxy=$HAS_OMC igmpproxy=$HAS_IGMP（旧固件？本版两个都编入）"
-  echo "    需重编本版固件；临时用 apk add omcproxy igmpproxy luci-app-igmpproxy"
+  echo "  ⚠ 仍检测到 igmpproxy（旧固件 / 保留配置升级残留）："
+  echo "    执行 sh tools/组播_现机一键.sh 会 stop + disable + 删 /etc/config/igmpproxy"
 fi
+if [ "$HAS_OMC" = "1" ]; then
+  echo "  ✅ omcproxy 在位（luci-app-onu 硬依赖）"
+else
+  echo "  ⚠ 未找到 omcproxy（旧固件？本版必须保留，否则 ONU 菜单组播页不可用）"
+fi
+if [ -x /etc/init.d/igmpproxy ]; then
+  IGP_ON=0
+  /etc/init.d/igmpproxy enabled >/dev/null 2>&1 && IGP_ON=1
+  echo "  igmpproxy 自启: $([ "$IGP_ON" = "1" ] && echo '⚠ 仍启用（应关闭）' || echo '✅ 已关闭')"
+fi
+echo "  组播防火墙规则:"
+if command -v nft >/dev/null 2>&1; then
+  nft list table inet multicast_allow 2>/dev/null | grep -E 'ip protocol 2|224.0.0.0/4' | sed 's/^/    /' || echo "    ⚠ 未见 multicast_allow 表"
+else
+  echo "    （无 nft 命令，跳过）"
+fi
+uci -q show firewall 2>/dev/null | grep 'mcast_allow_udp_fwd' | sed 's/^/    /' || echo "    ⚠ 未见 mcast_allow_udp_fwd 原生规则"
 
 # IGMP Snooping（用户要求「igmp snooping 也要」）
 SNOOP_UCI="$(uci -q get network.@device[0].igmp_snooping 2>/dev/null || uci -q get network.lan.igmp_snooping 2>/dev/null || echo '')"

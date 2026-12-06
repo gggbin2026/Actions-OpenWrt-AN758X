@@ -32,9 +32,25 @@
 #
 #   init.d 会把它转成 `--fcc-listen-port-range 40000-40100` 传给程序。
 #
-# 与组播双代理的关系：rtp2httpd 只负责「把已加入的组播流转成 HTTP」，
-# 不负责向 WAN 订阅；订阅由 igmpproxy（IPv4 IPTV 直放）或 omcproxy
-# （ONU 菜单组播路径）二选一完成，两个别同时在同一上行启用。
+# v33（2026-12-05）：igmpproxy 与 rtp2httpd 抢 IGMP 加入，已整组移除。
+# 组播订阅现在由 rtp2httpd 自己完成（IP_ADD_MEMBERSHIP），
+# 在 LuCI 填 upstream_interface（IPTV 上行接口）即可；
+# 防火墙在 multicast-allow.nft + fw4 原生 rule 放行 IGMP(协议2)
+# 与目的 224.0.0.0/4 的 UDP。omcproxy 是 ONU 硬依赖，保留但默认不启用。
+#
+# v34（2026-12-05）现机诊断补记 —— 「active with no instances」不是端口问题：
+#   · 官方 init.d 第 43-44 行：
+#       config_get_bool aux "$cfg" 'disabled' '0'; [ "$aux" = 1 ] && return 1
+#     旧 overlay 把本文件盖成 disabled='1' 时，start_instance 直接 return，
+#     procd 根本不 open_instance → 没有进程、没有监听、日志里也没有 bind 报错。
+#     出厂这里是 disabled '0'，且 99-zzz-services-boot / 99-zz-iptv-vlan
+#     两处都会再强制刷 0。
+#   · 不要写 option verbose：init.d 会拼成 "--verbose <值>"，而 --verbose
+#     是 no_argument 计数开关，多出的值让 getopt 返回 '?'(ASCII 63) →
+#     "[Supervisor] Unknown option! 63"。前台调试用 -vv / --verbose --verbose。
+#   · 5140 是程序默认值，配置了 list listen 4022 后不会监听；4022 没有
+#     任何防火墙规则去禁它（rogue-dhcp 只管 UDP 67→68）。
+#   · v34 起 IPTV 上行 = 双 VLAN 桥 br-iptv，见 99-zz-iptv-vlan。
 # ---------------------------------------------------------------------------
 
 config rtp2httpd
@@ -44,9 +60,11 @@ config rtp2httpd
 	# FCC 快速换台：本地 UDP 客户端 socket 端口池（非 HTTP 监听，不占 4022）
 	# 留空 = 随机端口（上游默认，FCC 一样可用）；固定后便于放行/NAT 转发
 	option fcc_listen_port_range '40000-40100'
-	# 按运营商实际情况填写，例如：
-	# option upstream_interface 'iptv'
-	# option verbose '0'
+	# 按运营商实际情况填写（v34 出厂由 99-zz-iptv-vlan 在为空时补 br-iptv）：
+	# option upstream_interface 'br-iptv'
+	# 高级模式可分别指定（advanced_interface_settings=1）：
+	# option upstream_interface_multicast 'pon0.2208'
+	# ⚠ 绝不写 option verbose（会拼出 --verbose <值> 触发 Unknown option! 63）
 	# option maxclients '5'
 	#
 	# ⚠ 不要加：option port（遗留 HTTP 监听）/ 其它 list listen

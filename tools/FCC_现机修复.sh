@@ -37,6 +37,6 @@ echo
 echo "⚠ 光有端口池还不够，FCC 换台要生效还需要（详见 固件修复与配置总览.md）："
 echo "   ① 播放地址带 ?fcc=<运营商FCC服务器IP>:<端口>，或 M3U 里写 ?fcc="
 echo "   ② LuCI「服务 → rtp2httpd」填 upstream_interface（IPTV 上行接口）"
-echo "   ③ 组播代理 igmpproxy/omcproxy + IGMP Snooping 正常"
+echo "   ③ IGMP Snooping + 组播防火墙放行正常；igmpproxy 应已移除（v33）"
 echo "   ④ 日志出现 'FCC: Unicast stream started successfully' 才算成功"
 echo "   ⑤ 仅当本机在 NAT 后且用电信/中兴/烽火协议：上级路由器转发 40000-40100/udp"

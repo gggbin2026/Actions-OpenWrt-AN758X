@@ -1,0 +1,113 @@
+<%+header%>
+<%
+local msgs = {
+  ok        = "✅ 已同步到全部无线接口，wifi reload 已执行。无线可能短暂断开 2~5 秒。",
+  err_ssid  = "❌ SSID 不能为空（最长 32 字节）。",
+  err_key   = "❌ 密码需 8~63 位；若想「留空不改密码」，请确认每个接口原本都已设置密码。",
+  err_enc   = "❌ 加密方式不在允许列表内。",
+  nowifi    = "❌ 未检测到任何无线接口，本机型可能无 WiFi。",
+  badmethod = "❌ 请通过页面上的表单提交。"
+}
+local m = msgs[msg] or ""
+%>
+<style>
+.ws-wrap{max-width:960px}
+.ws-wrap h2{font-size:19px;margin:6px 0 10px}
+.ws-wrap h3{font-size:15px;margin:18px 0 8px;padding:0;background:none;border:0}
+.ws-note{color:#666;font-size:13px;line-height:1.7;margin:6px 0}
+.ws-box{border:1px solid #dcdfe6;border-radius:6px;padding:14px 16px;margin:12px 0;background:#fff}
+.ws-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:9px 0}
+.ws-row label{min-width:130px;font-weight:600}
+.ws-row input[type=text],.ws-row input[type=password],.ws-row select{font:inherit;padding:6px 9px;border:1px solid #c8ccd4;border-radius:4px;min-width:230px}
+.ws-btn{font:inherit;padding:7px 20px;border:1px solid #4a6cf7;border-radius:4px;background:#4a6cf7;color:#fff;cursor:pointer}
+.ws-btn[disabled]{background:#b9c0d0;border-color:#b9c0d0;cursor:not-allowed}
+.ws-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+.ws-table th,.ws-table td{text-align:left;padding:6px 9px;border-bottom:1px solid #e8eaee}
+.ws-table th{background:#f6f7fa;font-weight:600}
+.ws-msg{padding:9px 12px;border-radius:4px;background:#eef6ee;color:#256029;font-size:13px;margin:8px 0}
+.ws-tag{display:inline-block;padding:1px 7px;border-radius:3px;background:#eef1f8;color:#3c4a6b;font-size:12px}
+code{background:#f4f5f8;padding:1px 5px;border-radius:3px;font-size:12px}
+</style>
+
+<div class="ws-wrap">
+  <h2><%:双频同步设置%></h2>
+  <p class="ws-note">一处填写 <b>SSID / 密码 / 加密方式</b>，2.4G 与 5G 两个射频上的<b>所有无线接口同时生效</b>（默认双频合一）。
+  只改这三个字段，<b>不动</b>信道、频宽、国家码、功率、接口绑定 —— 出厂的「双频信道 auto / 2.4G 20·40MHz 共存 / 5G 160MHz / CN」全部保留。</p>
+
+  <% if m ~= "" then %><div class="ws-msg"><%=m%></div><% end %>
+
+  <div class="ws-box">
+    <h3>① 当前射频</h3>
+    <% if #radios == 0 then %>
+      <p class="ws-note">未检测到 <code>wifi-device</code> 段（Nokia XG-040G-MD 无 WiFi，属正常）。</p>
+    <% else %>
+      <table class="ws-table">
+        <tr><th>射频</th><th>频段</th><th>信道</th><th>频宽</th><th>驱动</th><th>状态</th></tr>
+        <% for _, r in ipairs(radios) do %>
+        <tr><td><code><%=r.name%></code></td><td><%=r.band%></td><td><%=r.channel%></td>
+            <td><%=r.htmode%></td><td><%=r.vendor%></td><td><%=r.state%></td></tr>
+        <% end %>
+      </table>
+    <% end %>
+  </div>
+
+  <div class="ws-box">
+    <h3>② 当前无线接口（会被同步的对象）</h3>
+    <% if #ifaces == 0 then %>
+      <p class="ws-note">未检测到 <code>wifi-iface</code> 段，无需同步。</p>
+    <% else %>
+      <table class="ws-table">
+        <tr><th>段名</th><th>所属射频</th><th>频段</th><th>SSID</th><th>加密</th><th>密码</th><th>状态</th></tr>
+        <% for _, it in ipairs(ifaces) do %>
+        <tr><td><code><%=it.name%></code></td><td><code><%=it.device%></code></td><td><%=it.band%></td>
+            <td><%=it.ssid%></td><td><%=it.encryption%></td><td><%=it.haskey%></td><td><%=it.state%></td></tr>
+        <% end %>
+      </table>
+    <% end %>
+  </div>
+
+  <div class="ws-box">
+    <h3>③ 同步设置</h3>
+    <form method="post" action="<%=apply_url%>">
+      <input type="hidden" name="token" value="<%=token%>" />
+      <div class="ws-row">
+        <label for="ws-ssid">无线名称 SSID</label>
+        <input id="ws-ssid" type="text" name="ssid" maxlength="32" placeholder="例如：MyWiFi" />
+        <span class="ws-note">1~32 字节，两个频段默认同名</span>
+      </div>
+      <div class="ws-row">
+        <label for="ws-key">无线密码</label>
+        <input id="ws-key" type="password" name="key" maxlength="63" placeholder="留空 = 不改密码" />
+        <span class="ws-note">8~63 位；留空则沿用各接口现有密码</span>
+      </div>
+      <div class="ws-row">
+        <label for="ws-enc">加密方式</label>
+        <select id="ws-enc" name="encryption">
+          <option value="psk2+ccmp" selected="selected">WPA2-PSK / AES（推荐，mtwifi 兼容最好）</option>
+          <option value="psk2+tkip+ccmp">WPA2-PSK / TKIP+AES（兼容老设备）</option>
+          <option value="sae">WPA3-SAE</option>
+          <option value="none">不加密（开放）</option>
+        </select>
+      </div>
+      <div class="ws-row">
+        <label for="ws-suffix">5G 名称后缀</label>
+        <input id="ws-suffix" type="text" name="suffix5g" maxlength="16" placeholder="留空 = 双频同名；如 _5G" />
+        <span class="ws-note">可选。填了就变成「一处管理、两个名字」</span>
+      </div>
+      <div class="ws-row">
+        <button class="ws-btn" type="submit" <% if not has_wifi then %>disabled="disabled"<% end %>>同步到两个频段</button>
+        <span class="ws-note">提交后执行 <code>wifi reload</code>，无线会短暂断开</span>
+      </div>
+    </form>
+  </div>
+
+  <div class="ws-box">
+    <h3>说明</h3>
+    <p class="ws-note">· 同步范围：<code>/etc/config/wireless</code> 里<b>所有</b> <code>wifi-iface</code> 段（含访客网络 / 多 SSID），不止两个。<br />
+    · 被标记为「已禁用」的接口也会被写入，但不会自动启用 —— 想开请去「网络 → 无线」单独开启。<br />
+    · 双频同名时终端自行在 2.4G / 5G 间选择；若希望强制分开，填「5G 名称后缀」即可。<br />
+    · 本页是零依赖自托管 LuCI 页面，不依赖第三方 ipk，也不会被上游删包影响。<br />
+    · 本机型无 WiFi（Nokia XG-040G-MD）时表单禁用，页面仍可正常打开。</p>
+  </div>
+</div>
+<%+footer%>

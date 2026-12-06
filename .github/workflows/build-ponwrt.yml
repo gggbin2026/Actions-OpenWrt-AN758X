@@ -727,18 +727,21 @@ jobs:
           echo "✅ 已追加机型配置: ${CONFIG_FILE}（行尾注释已剥离）" 
 
           # ---------------------------------------------------------------
-          # ★ 插件去重硬校验（2026-11-23，含用户复核修正）
+          # ★ 插件去重硬校验（2026-11-23 初版，2026-12-05 v33 修订）
           #   用户先说「两个插件之间有类似的，就只保留一个」，随后又明确
-          #   「组播代理也要保留」「igmp snooping 也要」。
-          #   最终口径：
-          #     · 组播代理：omcproxy + igmpproxy **两个都保留**（用户复核覆盖去重）
-          #     · 测速/链路：只留 FastNet（Homebox 移除）
-          #     · DDNS：只留花生壳（上一版已收敛）
+          #   「组播代理也要保留」「igmp snooping 也要」；最终又指出
+          #   「igmpproxy 和 rtp2httpd 有冲突，要删除或关闭」。
+          #
+          #   v33 最终口径：
+          #     · 组播代理：只留 omcproxy（luci-app-onu 硬依赖，删不掉），
+          #       **igmpproxy + luci-app-igmpproxy 整组移除**，误开 =y 报错
+          #     · 测速/链路：FastNet + Homebox 并存（测的不是同一段链路）
+          #     · DDNS：只留花生壳
           #     · 代理：只留 PassWall
-          #   ⚠ 错误日志修复：旧版把 igmpproxy / luci-app-igmpproxy 列进
-          #     禁用名单，用户恢复双代理后每次编译都会误报
-          #     "::error::插件去重校验失败…igmpproxy" 并 exit 1。
-          #     现在把它们移到「必留反查」名单，缺了才报错。
+          #   ⚠ 历史教训：旧版曾把 igmpproxy 列进禁用名单，用户恢复双代理后
+          #     每次编译都误报 exit 1；v33 是用户自己要求删，才放回禁用名单。
+          #     取「最后一次有效赋值」判断，避免 diffconfig 里前面 =y、后面
+          #     is not set 时被误判为启用。
           # ---------------------------------------------------------------
           # ★ 2026-11-23 误报修复：.config 是「基线 + 追加」，同一符号可能出现
           #   多次（前面 =y、后面 "# ... is not set"）。只判断「是否存在 =y」会
@@ -749,7 +752,8 @@ jobs:
           for p in lucky luci-app-lucky luci-i18n-lucky-zh-cn \
                    luci-app-openclash luci-app-mosdns \
                    luci-app-tailscale luci-app-easytier luci-theme-fluent \
-                   luci-theme-argon luci-app-vantage luci-i18n-vantage-zh-cn; do
+                   luci-theme-vantage luci-i18n-vantage-theme-zh-cn \
+                   igmpproxy luci-app-igmpproxy luci-i18n-igmpproxy-zh-cn; do
             LAST=$(grep -E "^CONFIG_PACKAGE_${p}=(y|m)|^# CONFIG_PACKAGE_${p} is not set" .config 2>/dev/null | tail -1)
             case "$LAST" in
               *"=y"|*"=m") DUP_ON="$DUP_ON $p" ;;
@@ -757,28 +761,29 @@ jobs:
           done
           if [ -n "$DUP_ON" ]; then
             echo "::error::插件去重校验失败，以下已剔除项又被启用:$DUP_ON"
-            echo "  v25：主题只留 luci-theme-vantage；ARGON 与仪表盘 app（luci-app-vantage）都不编入"
-            echo "  DDNS 只留花生壳、代理只留 PassWall；组播代理 omcproxy + igmpproxy 两个都保留；FastNet + Homebox 并存"
+            echo "  v35：主题用上游 ARGON（feed 自带），Vantage 主题外壳与其中文包都不编入；统计界面 app 单独启用"
+            echo "  v33：igmpproxy 整组已移除（与 rtp2httpd 抢 IGMP 加入）；组播只留 omcproxy；DDNS 只留花生壳、代理只留 PassWall；FastNet + Homebox 并存"
             exit 1
           fi
-          # v25：唯一界面主题必须 =y，Bootstrap 作为 LuCI 基础主题 / 卸载回退目标必须保留
-          for p in luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-theme-bootstrap; do
+          # v35：ARGON 主题（上游同款）+ Bootstrap 回退 + Vantage 统计界面 app + 中文包，四项缺一不可
+          for p in luci-theme-argon luci-theme-bootstrap luci-app-vantage luci-i18n-vantage-zh-cn; do
             LAST=$(grep -E "^CONFIG_PACKAGE_${p}=(y|m)|^# CONFIG_PACKAGE_${p} is not set" .config 2>/dev/null | tail -1)
             case "$LAST" in
               *"=y"*|*"=m"*) ;;
-              *) echo "::error::v25 主题校验失败：$p 未启用（唯一主题 Vantage + 中文包 + Bootstrap fallback 缺一不可）"; exit 1 ;;
+              *) echo "::error::v35 主题/统计界面校验失败：$p 未启用（ARGON + Bootstrap + luci-app-vantage + 中文包 缺一不可）"; exit 1 ;;
             esac
           done
-          echo "✅ v25 主题组合：Vantage 唯一界面主题 / 中文包齐备 / ARGON 与仪表盘 app 均未编入 / Bootstrap 保留"
-          # 必留项反查：组播双代理 + 唯一测速
-          for p in omcproxy igmpproxy luci-app-igmpproxy fastnet luci-app-fastnet; do
+          echo "✅ v35 组合：ARGON 主题（上游同款）+ Bootstrap 回退 / Vantage 仅统计界面 app + 中文包 / 主题外壳未编入"
+          # 必留项反查：v33 只留 omcproxy（ONU 硬依赖）+ FastNet
+          #   igmpproxy 已从 configs 移除，绝不能再要求它 =y。
+          for p in omcproxy fastnet luci-app-fastnet; do
             LAST=$(grep -E "^CONFIG_PACKAGE_${p}=(y|m)|^# CONFIG_PACKAGE_${p} is not set" .config 2>/dev/null | tail -1)
             case "$LAST" in
               *"=y") : ;;
-              *) echo "::error::必留插件 ${p}=y 不见了（最后赋值: ${LAST:-无}），检查 configs/*.config（组播双代理是用户明确要求保留的）"; exit 1 ;;
+              *) echo "::error::必留插件 ${p}=y 不见了（最后赋值: ${LAST:-无}），检查 configs/*.config（omcproxy 是 ONU 硬依赖，不可删）"; exit 1 ;;
             esac
           done
-          echo "✅ 插件去重校验通过：组播=omcproxy+igmpproxy / 测速=FastNet+Homebox / DDNS=花生壳 / 代理=PassWall"
+          echo "✅ 插件去重校验通过：组播=仅 omcproxy（igmpproxy 已移除）/ 测速=FastNet+Homebox / DDNS=花生壳 / 代理=PassWall"
 
           # ---------------------------------------------------------------
           # ★ 集客 AC 控制器（gecoosac）校验 —— 仅 Nokia XG-040G-MD
@@ -840,13 +845,14 @@ jobs:
           #   ① UCI：所有 bridge 段 igmp_snooping=1
           #   ② hotplug：逐桥 multicast_snooping/querier + 逐端口参数
           #      ★ querier 必需，否则 MDB ~125s 老化，IPTV 两分钟后断流
-          #   ③ nftables：显式放行 IGMP(协议2) + 224.0.0.0/4
-          #   ④ igmpproxy 上游模板（不自动启用，避免与 omcproxy 抢）
+          #   ③ nftables：显式放行 IGMP(协议2) + 目的 224.0.0.0/4 的 UDP
+          #      （input 链；转发路径走 fw4 原生 UCI rule，避免绕过防火墙）
+          #   ④ v33：igmpproxy 已删除，不再要求 /etc/config/igmpproxy 模板存在；
+          #      改查 99-zz-igmp-snooping 里有「运行期关闭残留」逻辑。
           SNOOP_SCRIPT="files/etc/uci-defaults/99-zz-igmp-snooping"
           HOTPLUG_SCRIPT="files/etc/hotplug.d/net/99-bridge-multicast"
           MCAST_NFT="files/etc/multicast-allow.nft"
-          IGMP_CFG="files/etc/config/igmpproxy"
-          for f in "$SNOOP_SCRIPT" "$HOTPLUG_SCRIPT" "$MCAST_NFT" "$IGMP_CFG"; do
+          for f in "$SNOOP_SCRIPT" "$HOTPLUG_SCRIPT" "$MCAST_NFT"; do
             if [ ! -f "$f" ]; then
               echo "::error::缺 $f：逐端口 IGMP Snooping / 组播放行不会生效"
               exit 1
@@ -864,14 +870,22 @@ jobs:
               exit 1
             fi
           done
-          for kw in 'ip protocol 2' '224.0.0.0/4'; do
+          for kw in 'ip protocol 2' '224.0.0.0/4' 'meta l4proto udp'; do
             if ! grep -qF "$kw" "$MCAST_NFT"; then
               echo "::error::$MCAST_NFT 缺少组播放行规则: $kw"
               exit 1
             fi
           done
-          if ! grep -qF "direction 'upstream'" "$IGMP_CFG"; then
-            echo "::error::$IGMP_CFG 缺少 upstream phyint，组播无法从 WAN 进 LAN"
+          # v33：igmpproxy 模板文件不再要求存在；若仓库里仍有残留只提示不阻断
+          if [ -f files/etc/config/igmpproxy ]; then
+            echo "::warning::仓库里仍有 files/etc/config/igmpproxy（v33 已删除该包），cp -a 不会删旧文件；可执行 rm -f files/etc/config/igmpproxy 清掉，固件里由 99-zz-igmp-snooping 运行期兜底删除"
+          fi
+          if ! grep -qF 'igmpproxy' "$SNOOP_SCRIPT"; then
+            echo "::error::$SNOOP_SCRIPT 缺少 igmpproxy 运行期关闭兜底（已刷旧固件时靠它 stop/disable）"
+            exit 1
+          fi
+          if ! grep -qF 'mcast_allow_udp_fwd' "$SNOOP_SCRIPT"; then
+            echo "::error::$SNOOP_SCRIPT 缺少 fw4 原生组播 UDP 转发放行规则 mcast_allow_udp_fwd"
             exit 1
           fi
           for f in "$SNOOP_SCRIPT" "$HOTPLUG_SCRIPT"; do
@@ -880,7 +894,7 @@ jobs:
               exit 1
             fi
           done
-          echo "✅ 组播齐备：所有桥 Snooping+Querier / 每端口 mrouter+fast_leave+无线 to_unicast / IGMP+224.0.0.0/4 放行 / igmpproxy 上游模板"
+          echo "✅ v33 组播齐备：所有桥 Snooping+Querier / 每端口 mrouter+fast_leave+无线 to_unicast / IGMP(协议2)+224.0.0.0/4 UDP 放行(nft input + fw4 原生 rule) / igmpproxy 已移除"
 
           # ---------------------------------------------------------------
           # DHCP Snooping 硬校验（2026-11-24）——防私设 DHCP，尤其无线端
@@ -1128,6 +1142,132 @@ jobs:
                 echo "::warning::v22 核查有缺项:$V21_WARN（仅提示，不阻断编译）"
               else
                 echo "✅ v22 齐备：IPv6 全关 + 顺序分配 IP / 双频信道 auto + 2.4G 20-40MHz / HTTP 仅 4022 + FCC UDP 40000-40100 / 文件传输 / 集客 AC 中文 / Vantage 主题自愈兜底"
+              fi
+
+              # ---------------------------------------------------------
+              # ★ v32 新增（2026-12-05，全部非阻断：只发 warning，绝不 exit 1）
+              #   IPv6 全关含「IPv6 源路由 sourcefilter」/ DHCP 租期 2h /
+              #   双频同步设置页。只查 files/ 下文件，不碰仓库根目录散文件，
+              #   避开 #37「缺 PassWall_启用引导.md 阻断编译」那类坑。
+              # ---------------------------------------------------------
+              V32_WARN=""
+              LIB=files/usr/sbin/ipv6-off-apply
+              if [ ! -f "$LIB" ]; then
+                V32_WARN="$V32_WARN 缺:$LIB"
+              else
+                for kw in "sourcefilter" "leasetime" "'2h'" "dhcpv6|6in4|6to4" "ip6assign"; do
+                  grep -qF "$kw" "$LIB" 2>/dev/null || V32_WARN="$V32_WARN ipv6库:$kw"
+                done
+              fi
+              for f in files/etc/init.d/zz-ipv6-off \
+                       files/etc/uci-defaults/99-zzz-ipv6-off \
+                       files/etc/uci-defaults/99-zz-wifisync \
+                       files/usr/lib/lua/luci/controller/admin/wifisync.lua \
+                       files/usr/lib/lua/luci/view/wifisync/index.htm; do
+                [ -f "$f" ] || V32_WARN="$V32_WARN 缺:$f"
+              done
+              grep -qF 'wifi reload' files/usr/lib/lua/luci/controller/admin/wifisync.lua 2>/dev/null \
+                || V32_WARN="$V32_WARN 双频同步:缺wifi_reload"
+              if [ -n "$V32_WARN" ]; then
+                echo "::warning::v32 核查有缺项:$V32_WARN（仅提示，不阻断编译）"
+              else
+                echo "✅ v32 齐备：IPv6 全关含源路由(sourcefilter) + 开机复核 / DHCP 租期 2h / 双频同步设置页"
+              fi
+
+              # ---------------------------------------------------------
+              # ★ v33 新增（2026-12-05，全部非阻断：只发 warning，绝不 exit 1）
+              #   igmpproxy 整组移除 + 组播 UDP 放行。只查 files/ 与 configs/，
+              #   不碰仓库根目录散文件，避开 #37「缺文档阻断编译」那类坑。
+              # ---------------------------------------------------------
+              V33_WARN=""
+              for cfg in configs/fiberhome_hg5585f-ct.config configs/nokia_xg-040g-md-ubi.config; do
+                if grep -qE '^CONFIG_PACKAGE_(igmpproxy|luci-app-igmpproxy)=(y|m)' "$cfg" 2>/dev/null; then
+                  V33_WARN="$V33_WARN $cfg:igmpproxy仍=y"
+                fi
+                grep -qF 'CONFIG_PACKAGE_omcproxy=y' "$cfg" 2>/dev/null \
+                  || V33_WARN="$V33_WARN $cfg:缺omcproxy"
+              done
+              # 只查「实际拷包列表」那一行；diy-part1.sh 的注释里仍会提到
+              # 这个包名（说明为什么不再拷），不能用全文件 grep，否则必误报。
+              grep -qE '^[[:space:]]*for p in .*luci-app-igmpproxy' diy-part1.sh 2>/dev/null \
+                && V33_WARN="$V33_WARN diy-part1:仍拷igmpproxy"
+              for kw in 'ip protocol 2' 'meta l4proto udp'; do
+                grep -qF "$kw" files/etc/multicast-allow.nft 2>/dev/null \
+                  || V33_WARN="$V33_WARN nft:缺$kw"
+              done
+              if [ -n "$V33_WARN" ]; then
+                echo "::warning::v33 核查有缺项:$V33_WARN（仅提示，不阻断编译）"
+              else
+                echo "✅ v33 齐备：igmpproxy 已移除 / 仅留 omcproxy / IGMP(2)+224.0.0.0/4 UDP 已放行 / rtp2httpd 独享组播订阅"
+              fi
+
+              # ---------------------------------------------------------
+              # ★ v34 新增（2026-12-05，全部非阻断：只发 warning，绝不 exit 1）
+              #   IPTV 双 VLAN + br-iptv / Querier / rtp2httpd 启动链。
+              #   只查 files/ 与 tools/，不碰仓库根目录散文件（#37 同类坑）。
+              # ---------------------------------------------------------
+              V34_WARN=""
+              for f in files/etc/uci-defaults/99-zz-iptv-vlan \
+                       tools/IPTV_只读核查.sh tools/IPTV_现机配置.sh; do
+                [ -f "$f" ] || V34_WARN="$V34_WARN 缺:$f"
+              done
+              if [ -f files/etc/uci-defaults/99-zz-iptv-vlan ]; then
+                for kw in '8021q' '2208' '3801' 'br-iptv' 'multicast_querier' \
+                          'query_interval' 'multicast_router' 'upstream_interface'; do
+                  grep -qF "$kw" files/etc/uci-defaults/99-zz-iptv-vlan 2>/dev/null \
+                    || V34_WARN="$V34_WARN uci-defaults:缺$kw"
+                done
+              fi
+              # 出厂配置不能留 disabled='1' / option verbose / 遗留 option port
+              grep -qF "option disabled '0'" files/etc/config/rtp2httpd 2>/dev/null \
+                || V34_WARN="$V34_WARN rtp2httpd:出厂未启用"
+              grep -qE '^[[:space:]]*option verbose' files/etc/config/rtp2httpd 2>/dev/null \
+                && V34_WARN="$V34_WARN rtp2httpd:残留option_verbose"
+              if [ -n "$V34_WARN" ]; then
+                echo "::warning::v34 核查有缺项:$V34_WARN（仅提示，不阻断编译）"
+              else
+                echo "✅ v34 齐备：IPTV 双 VLAN(2208/3801)→br-iptv / Querier+mrouter / rtp2httpd disabled=0+4022+upstream=br-iptv / 现机核查+配置双脚本"
+              fi
+
+              # ---------------------------------------------------------
+              # ★ v35 新增（全部非阻断：只发 warning，绝不 exit 1）
+              #   ① ARGON 主题 + Vantage 统计界面（不要主题外壳）
+              #   ② 网页终端 ttyd「无法连接」修复
+              #   ③ rtp2httpd 启动链补强（删 option verbose）
+              #   只查 configs/ / files/ / custom/ / tools/，不碰仓库根散文件。
+              # ---------------------------------------------------------
+              V35_WARN=""
+              for f in custom/vantage/app.css custom/vantage/overview.js \
+                       custom/vantage/firewall.js \
+                       files/etc/config/ttyd \
+                       tools/终端_现机修复.sh; do
+                [ -f "$f" ] || V35_WARN="$V35_WARN 缺:$f"
+              done
+              grep -qF 'VT_ARGON_FIX_V2' custom/vantage/app.css 2>/dev/null \
+                || V35_WARN="$V35_WARN app.css:缺V2兼容层"
+              for kw in 'VT_CSS_FALLBACK_V2'; do
+                for f in custom/vantage/overview.js custom/vantage/firewall.js; do
+                  grep -qF "$kw" "$f" 2>/dev/null || V35_WARN="$V35_WARN $f:缺$kw"
+                done
+              done
+              for kw in "option enable '1'" "option port '7681'" "option command '/bin/login'"; do
+                grep -qF "$kw" files/etc/config/ttyd 2>/dev/null \
+                  || V35_WARN="$V35_WARN ttyd配置:缺$kw"
+              done
+              # 出厂 ttyd 不写 interface（监听 0.0.0.0），否则 iframe 用
+              # window.location.hostname 连不上；防火墙由 boot 脚本限定 LAN
+              grep -qE '^[[:space:]]*option interface' files/etc/config/ttyd 2>/dev/null \
+                && V35_WARN="$V35_WARN ttyd配置:残留interface绑定"
+              grep -qF 'ttyd' files/etc/uci-defaults/99-zzz-services-boot 2>/dev/null \
+                || V35_WARN="$V35_WARN boot:缺ttyd段"
+              grep -qF 'uci -q delete rtp2httpd.@rtp2httpd[0].verbose' files/etc/uci-defaults/99-zzz-services-boot 2>/dev/null \
+                || V35_WARN="$V35_WARN boot:未删option_verbose"
+              grep -qF '/luci-static/argon' files/etc/uci-defaults/99-zz-theme-fallback 2>/dev/null \
+                || V35_WARN="$V35_WARN theme-fallback:非Argon口径"
+              if [ -n "$V35_WARN" ]; then
+                echo "::warning::v35 核查有缺项:$V35_WARN（仅提示，不阻断编译）"
+              else
+                echo "✅ v35 齐备：ARGON 主题 + Vantage 统计界面(V2 兼容层) / ttyd 出厂全字段+开机自启 / rtp2httpd 删 verbose"
               fi
             fi
           fi
@@ -1451,10 +1591,9 @@ jobs:
 
           # 状态插件校验：第三方包缺失时 =y 被当无效符号删掉，界面里就少菜单
           OPT_MISS=""
-          # ★ 用户复核：组播双代理都保留，luci-app-igmpproxy 恢复进硬校验。
-          #   不放进来的话 defconfig 静默剔除时不会报错，LuCI 少一张配置页
-          #   且日志里查不到原因（这就是上一版的「错误日志」之一）。
-          for p in luci-app-airoha-npu luci-app-pon-status luci-app-natmode luci-app-igmpproxy; do
+          # v33：luci-app-igmpproxy 已随本体移除，不再参与索引校验；
+          #   误留在这里会在 defconfig 后刷一条无意义的 warning。
+          for p in luci-app-airoha-npu luci-app-pon-status luci-app-natmode; do
             if ! grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
               OPT_MISS="$OPT_MISS $p"
               echo "::warning::${p} 在 defconfig 后未启用"

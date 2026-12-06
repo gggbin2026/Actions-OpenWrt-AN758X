@@ -156,17 +156,44 @@ rows = [
      '上游 ntp.aliyun.com / time1.cloud.tencent.com / cn.pool.ntp.org'),
     ('**完整时间格式**', '✅ **已默认勾上**：`clock_timestyle=1`（显示完整时区名/完整时间）'
      ' + `clock_hourcycle=h23`（24 小时制）。LuCI「系统 → 系统」时间区可见'),
-    ('IPv6', '关闭（内核 + RA/DHCPv6/ULA/wan6 全关）'),
+    ('IPv6', '**全关**：内核栈未编；启用 IPv6 / 委派 IPv6 前缀 / '
+     '**IPv6 源路由 `sourcefilter`** / RA / DHCPv6 / NDP / ULA 前缀 / '
+     '默认 DUID / WAN6 与 IPv6 隧道接口全部关闭，并由开机服务逐次复核'),
+    ('DHCP 租期', '`2h`（LuCI「网络 → 接口 → LAN → DHCP 服务器 → 常规设置 → 租期」）'),
+    ('双频无线同步', '「**网络 → 双频同步设置**」：一处填 SSID / 密码 / 加密，'
+     '2.4G + 5G 所有无线接口同时生效；可填 5G 后缀实现分开命名。'
+     '不改信道 / 频宽 / 国家码'),
     ('DNS', 'PassWall 独占（chinadns-ng 分流）；SmartDNS 已移除；'
      '系统仅 `dnsmasq` 发 DHCP + 缓存，不配上游'),
-    ('主题 / 语言', '**Vantage**（唯一界面主题，自带明暗模式 / Ctrl+K；'
-     'Bootstrap 保留作 fallback）/ 简体中文'),
+    ('主题 / 语言', '**ARGON**（v35 换回上游同款，feed 自带）/ 简体中文；'
+     'Bootstrap 保留作 fallback；Vantage 主题外壳不编'),
+    ('统计界面', '**`luci-app-vantage`**（v35 恢复）：只要统计结果及界面，'
+     '与主题是两个独立包；已带 `VT_ARGON_FIX_V2` 兼容层，ARGON 下不遮挡/不裁切'),
+    ('网页终端', '**`ttyd` :7681 已修「无法连接」**：出厂 `enable=1` / `port=7681` / '
+     '`command=/bin/login` / **不写 interface**（监听 0.0.0.0），'
+     '`firewall.ttyd_lan` 只放行 LAN；开机 enable+restart'),
     ('PassWall', '**已装但未自动启用**（固件不预置节点，不是故障）。'
      '三步：① 节点订阅→更新 ② 节点列表→选节点 ③ 基本设置→勾「启用」'),
-    ('服务自启', '`cron`、`sysntpd`（UDP 123）、`rtp2httpd`（:4022）、'
+    ('服务自启', '`cron`、`sysntpd`（UDP 123）、**`ttyd`（:7681）**、`rtp2httpd`（:4022）、'
      'Homebox（:3300）、p910nd USB 打印（:9100）、上网时间控制 Plus'),
-    ('需手动启用', 'PassWall、花生壳 DDNS、igmpproxy/omcproxy（组播上游二选一）、'
-     'rtp2httpd 节目源'),
+    ('组播 / 防火墙', '**IGMP（IP 协议 2）+ 目的 `224.0.0.0/4` 的 UDP 已放行**：'
+     '`multicast-allow.nft`（input 链，priority -10）+ fw4 原生规则 '
+     '`mcast_allow_udp_fwd`（含 forward）。所有桥 IGMP Snooping + Querier、'
+     '逐端口 mrouter/fast_leave、无线 to_unicast 保持开启'),
+    ('igmpproxy', '**已整组移除**（`igmpproxy` / `luci-app-igmpproxy` 不编入）：'
+     '它会与 `rtp2httpd` 抢 IGMP 加入。组播订阅由 rtp2httpd 自己完成；'
+     '只留 `omcproxy`（luci-app-onu 硬依赖，默认不自动启用）'),
+    ('IPTV VLAN（v34）', '`pon0.2208` + `pon0.3801`（802.1Q）→ 桥 **`br-iptv`** → '
+     '`network.iptv`（`proto none`）→ zone `iptv`（input ACCEPT / forward REJECT）；'
+     '两个 VID 合并二层广播域，串流时拆成两个桥'),
+    ('IGMP Querier（v34）', '所有 bridge device `multicast_querier=1` + '
+     '`query_interval=6000`（60s）；sysfs 补桥自身 `multicast_router=2`。'
+     'Snooping 无 Querier 时 MDB 约 125s 老化，IPTV 两分钟断流'),
+    ('rtp2httpd 启动', '出厂 `disabled=0` / 仅 `4022` / 不写 `option verbose` / '
+     '`upstream_interface=br-iptv`。`active with no instances` 是 disabled=1 导致 '
+     'init.d `return 1`，**不是 5140/4022 被占或被禁**'),
+    ('需手动启用', 'PassWall、花生壳 DDNS、rtp2httpd 节目源（M3U / `external_m3u`）、'
+     '按需在 ONU 菜单启用 omcproxy 组播路径；VLAN 需 OLT 侧已透传'),
     ('DHCP Snooping', '已启用：br-lan 桥层丢弃私设 DHCP 的 OFFER/ACK'),
 ]
 for k, v in rows:
@@ -177,7 +204,7 @@ w('\n> 以上由 `files/etc/uci-defaults/` 首启写入；'
 # ---------------------------------------------------------------- 插件清单
 GROUPS = [
     ('PON / 光猫', ['luci-app-onu', 'luci-app-pon', 'luci-app-iptv',
-                    'luci-app-pon-status', 'luci-app-igmpproxy', 'luci-app-rtp2httpd']),
+                    'luci-app-pon-status', 'luci-app-rtp2httpd']),
     ('Airoha 硬件 / 状态', ['luci-app-airoha-npu', 'luci-app-natmode']),
     ('网络 / 代理 / DNS', ['luci-app-passwall', 'luci-app-nft-qos',
                           'luci-app-ddns', 'luci-app-fastnet']),
@@ -187,7 +214,8 @@ GROUPS = [
                             'luci-app-poweroffdevice', 'luci-app-owq-wol']),
     ('内网测速', ['luci-app-homebox']),
     ('USB 打印', ['luci-app-usb-printer', 'luci-app-p910nd']),
-    ('主题 / 包管理', ['luci-theme-vantage', 'luci-theme-bootstrap']),
+    ('主题 / 包管理', ['luci-theme-argon', 'luci-theme-bootstrap']),
+    ('统计界面', ['luci-app-vantage', 'luci-i18n-vantage-zh-cn']),
 ]
 w('## 内置插件（由最终 .config 实读）\n\n')
 w('| 分类 | 编入的 LuCI 包 |\n|------|--------------------|\n')

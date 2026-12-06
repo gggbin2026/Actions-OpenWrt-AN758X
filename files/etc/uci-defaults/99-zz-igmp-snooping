@@ -8,8 +8,14 @@
 #   · 运行期：交给 /etc/hotplug.d/net/99-bridge-multicast 逐桥逐端口套用
 #       multicast_snooping=1 / multicast_querier=1（★ 没 querier 会 ~125s 后断流）
 #       每端口 multicast_router / fast_leave / 无线 multicast_to_unicast
-#   · 防火墙：注册 multicast-allow.nft 显式放行 IGMP + 224.0.0.0/4
-#   · 上游：生成 /etc/config/igmpproxy 模板（不自动启用，避免与 omcproxy 抢）
+#   · 防火墙：注册 multicast-allow.nft 显式放行 IGMP(协议2) + 224.0.0.0/4 UDP
+#   · 2026-12-05（v33，用户「igmpproxy 和 rtp2httpd 有冲突，要删除」）：
+#       · igmpproxy 编译期整组移除（两份 config 的 =y 改成 is not set）
+#       · 这里改为运行期兜底：stop + disable 残留服务、删 /etc/config/igmpproxy
+#       · 新增 fw4 原生 UCI rule mcast_allow_udp_fwd，把「目的 224.0.0.0/4
+#         的 UDP」在 forward 链也放行；不用独立 table 的 forward hook，
+#         避免 policy accept 绕过 fw4 自己的防火墙规则
+#       · omcproxy 是 luci-app-onu 硬依赖，保留，默认仍不自动启用
 #
 # 为什么这样分层：IGMP Snooping 是**桥**的属性，不是物理端口的属性；
 # 端口上能设的是 multicast_router / fast_leave / to_unicast。
@@ -84,6 +90,7 @@ table inet multicast_allow {
     chain input {
         type filter hook input priority -10; policy accept;
         ip protocol 2 accept
+        ip daddr 224.0.0.0/4 meta l4proto udp accept
         ip daddr 224.0.0.0/4 accept
     }
 }
@@ -108,28 +115,50 @@ EOF
     uci set firewall.multicast_allow_include.path="$NFT_FILE"
     uci set firewall.multicast_allow_include.position='ruleset-prepend'
     uci commit firewall
-    log "已注册 fw4 include：IGMP(协议2) + 224.0.0.0/4 显式放行"
+    log "已注册 fw4 include：IGMP(协议2) + 224.0.0.0/4 UDP 在 input 链显式放行"
   fi
 else
   log "警告：$NFT_FILE 不存在，跳过组播放行注册（不影响 UCI 与 sysfs 部分）"
 fi
 
-# ---- 4) 上游组播：生成 igmpproxy 模板（不覆盖、不启用）----------------
-# 桥层只管 LAN 内部转发；组播从 WAN 进来要靠 igmpproxy 或 omcproxy。
-# 两个代理同时在上行启用会抢 IGMP 加入，所以这里只给模板，
-# 是否启用交给用户 / 现机一键脚本（它会避开 omcproxy 已启用的情况）。
-if [ ! -f /etc/config/igmpproxy ] && [ -f /rom/etc/config/igmpproxy ]; then
-  cp /rom/etc/config/igmpproxy /etc/config/igmpproxy 2>/dev/null || true
-fi
-if [ -f /etc/config/igmpproxy ]; then
-  log "/etc/config/igmpproxy 已存在，保留不覆盖；两个代理请勿同时在上行启用"
-else
-  log "提示：/etc/config/igmpproxy 不存在（包自带配置为准），组播上游按 LuCI 配置"
-fi
+# ---- 4) fw4 原生规则：目的 224.0.0.0/4 的 UDP 在 forward 也放行 --------
+# 为什么用 UCI rule 而不是独立 table 的 forward hook：
+#   nftables 的 base chain 若 policy accept，未匹配任何规则的包也会按
+#   policy 被 accept 并终止该 hook，从而绕过 fw4 自己的 forward 规则。
+#   交给 fw4 在自己链里生成 accept，只命中组播目的地址，不动任何单播规则。
+uci -q delete firewall.mcast_allow_udp_fwd 2>/dev/null || true
+uci -q batch <<'UCI'
+set firewall.mcast_allow_udp_fwd=rule
+set firewall.mcast_allow_udp_fwd.name='Allow-Multicast-UDP'
+set firewall.mcast_allow_udp_fwd.family='ipv4'
+set firewall.mcast_allow_udp_fwd.proto='udp'
+set firewall.mcast_allow_udp_fwd.src='*'
+set firewall.mcast_allow_udp_fwd.dest='*'
+set firewall.mcast_allow_udp_fwd.dest_ip='224.0.0.0/4'
+set firewall.mcast_allow_udp_fwd.target='ACCEPT'
+commit firewall
+UCI
+log "已注册 fw4 原生规则 mcast_allow_udp_fwd：目的 224.0.0.0/4 的 UDP 放行（含 forward）"
 
-# ---- 5) 清 LuCI 缓存 ---------------------------------------------------
+# ---- 5) igmpproxy 残留兜底（v33 编译期已移除，这里处理旧 overlay）------
+# 用户：「igmpproxy 和 rtp2httpd 冲突，删除或关闭」。
+# 冲突机理：igmpproxy 向上游发 IGMP Report 把组播流拉进 LAN，rtp2httpd
+# 自己也 IP_ADD_MEMBERSHIP 加组，两者在同一上行抢同一个组播组。
+# 新固件没有这个包；但跨版本 sysupgrade 勾「保留配置」时，旧 overlay 里的
+# /etc/init.d/igmpproxy、/etc/config/igmpproxy、rc.d 链接会被带回来。
+if [ -x /etc/init.d/igmpproxy ]; then
+  /etc/init.d/igmpproxy stop    >/dev/null 2>&1 || true
+  /etc/init.d/igmpproxy disable >/dev/null 2>&1 || true
+  log "igmpproxy 残留：已 stop + disable（v33 起不再编入，避免与 rtp2httpd 抢 IGMP 加入）"
+fi
+rm -f /etc/config/igmpproxy 2>/dev/null || true
+rm -f /etc/rc.d/S*igmpproxy /etc/rc.d/K*igmpproxy 2>/dev/null || true
+# omcproxy 是 luci-app-onu 硬依赖，保留；默认不自动启用（见 99-zzz-services-boot）
+log "组播上游：rtp2httpd(:4022) 自己订阅（填 upstream_interface）；igmpproxy 已关闭/删除；omcproxy 保留按需启用"
+
+# ---- 6) 清 LuCI 缓存 ---------------------------------------------------
 rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null
 [ -d /tmp/luci-modulecache ] && rm -rf /tmp/luci-modulecache/* 2>/dev/null
 
-log "组播配置完成：所有桥 Snooping+Querier / 每端口已配置 / IGMP+组播已放行 / STP 已显式关闭(stp=0)"
+log "v33 组播配置完成：所有桥 Snooping+Querier / 每端口已配置 / IGMP(2)+224.0.0.0/4 UDP 已放行(input+native rule) / igmpproxy 已关闭 / STP=0"
 exit 0

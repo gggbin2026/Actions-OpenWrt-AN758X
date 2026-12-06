@@ -1,0 +1,13 @@
+#!/bin/sh
+# 99-zzz-ipv6-off —— 首启把「IPv6 全关 / DHCP 租期 2h」做实并挂开机服务
+#   · 立即执行一次 ipv6-off-apply（含 v21 漏掉的 IPv6 源路由 sourcefilter）
+#   · enable zz-ipv6-off，以后每次开机复核，杜绝「保留配置」升级后复活
+#   · 不写 ::error:: / ::warning::，不阻断开机
+chmod 0755 /usr/sbin/ipv6-off-apply 2>/dev/null || :
+chmod 0755 /etc/init.d/zz-ipv6-off   2>/dev/null || :
+/usr/sbin/ipv6-off-apply >/dev/null 2>&1 || :
+if [ -x /etc/init.d/zz-ipv6-off ]; then
+	/etc/init.d/zz-ipv6-off enable >/dev/null 2>&1 || :
+fi
+logger -t ipv6-off "✅ 首启完成：IPv6(含源路由) 全关 / DHCP 租期 2h / 开机复核服务已启用" 2>/dev/null || :
+exit 0
