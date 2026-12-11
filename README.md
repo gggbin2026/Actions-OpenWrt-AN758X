@@ -75,6 +75,110 @@ publish。`profile=all` **已停用**，选了会直接在配置校验处 `::err
 集客 AC 控制器（`luci-app-gecoosac` 中文版）**只装在 040G-MD**，密码 `admin`，
 只管刷了集客固件的第三方 AP；5585F-CT 自带 WiFi 走原生无线，不受它管。
 
+### 换用 MaoFan（猫点饭）主题，整体移除 Vantage（v40，2026-12-11）
+
+用户发来一张 OpenWrt 后台截图：「用这个主题吧，之前那个老是修不好、上下还是有错……把左手边第一个那个显示去掉，那个 APP 都给它去掉，改用这个主题」。
+
+**截图识别结果**：**MaoFan 猫点饭主题 / 家庭网络仪表盘**
+（`huladabang/luci-theme-maofan`，Apache-2.0 永久免费开源，截图是
+`1.0.0` 版界面；GitHub 最新 `v1.2.0`，2026-12-06 发布）。公众号「开源精研社」
+等有介绍。它不是单纯换皮，是**四件套**：
+
+| 包 | 作用 |
+|---|---|
+| `luci-theme-maofan` | 主题外壳：ucode 模板、毛玻璃登录页、深浅色、68px 折叠侧栏、全站二级页面统一、移动端堆叠 |
+| `luci-app-maofan` | 首页仪表盘：注册 `admin/dashboard`「主页」（左侧第一个） |
+| `maofan-data` | procd 采集器 + rpcd 后端（纯 ucode，数据驻留 `/tmp` 内存盘，低频落盘护 Flash） |
+| `maofan-stun` | 约 60KB 纯 C RFC5780 STUN NAT 探测，交叉编译、零外部库 |
+
+截图里那一屏就是它的首页：下载/上传速率、连接数、NAT 类型、实时流量曲线、
+上网信息、客户端列表与详情抽屉、CPU/内存/存储/温度、无线网络、物理接口。
+
+**为什么它跟咱这固件配合度好**：
+- 官方兼容表覆盖 OpenWrt / ImmortalWrt **23.05 / 24.10 / 25.12+ / Main**，
+  `opkg` 与 **`apk` 都适配**；只要求 **ucode LuCI**（老 Lua 固件不行）。
+  咱们 PonWrt 底座是 Linux 6.18 + apk + ucode LuCI（两份 config 里
+  `luci-base` / `ucode` / `ucode-mod-{fs,ubus,uci}` / `rpcd` 全 `=y`），
+  正落在「25.12+/Main apk」这一档，四个依赖全有。
+- **冲突根源消失**：v35~v39 是「ARGON 主题 + 独立 Vantage 统计 APP」两套
+  CSS 打架（ARGON `#view > div:first-child` 特异性 1,2,1 把 `#vt-app`
+  强制 flex 化），V1/V2/V3 补丁都在事后撤销，上游一改版就又要重算。
+  MaoFan 的主题与仪表盘是**同一个项目、同一套 CSS**，不需要任何兼容补丁。
+- IPv6 全关不影响：`stun.uc` 用 `AF_INET` + DoH 解析 A 记录；`wifi_query=auto`
+  已规避 Wi-Fi 7 `mld-*` 让旧 `rpcd-mod-iwinfo` 崩溃的问题。
+- 不编入 `nlbwmon` 也能跑：采集器自动退回内核 `nf_conntrack_acct`。
+- 已知打折点：Airoha **NPU 硬件流卸载**会让 conntrack 计数失真，
+  实时速率/单设备流量可能偏低（上游 FAQ 明确，关硬件加速或装 nlbwmon 可缓解）；
+  光猫的 `pon0` 在「物理接口」面板里未必能像家用路由器那样逐个显示。
+
+**v40 做了什么**：
+1. **左侧第一个「主页」不再由 Vantage 生成**：`luci-app-vantage`、
+   `luci-i18n-vantage-zh-cn`、`luci-theme-vantage`、`luci-theme-argon`
+   两份 config 全部 `is not set`；`custom/vantage/` 五个文件全删；
+   `diy-part1.sh` 的 Vantage clone 段**整段移除**（不再有兼容补丁、marker、自动 tag）。
+2. **编入 MaoFan 四件套**，每次编译自动解析上游最新稳定 tag
+   （`MF_TAG`，`git ls-remote --tags --refs` → `sort -V | tail -1`，
+   失败回退 `v1.2.0`，可用 `MF_TAG=vX.Y.Z` 锁定），四个 Makefile + 关键文件
+   结构硬校验，缺一早退。
+3. **主题激活 + 采集器启动做实**：上游主题包「只注册不激活」，
+   且编译进固件时 postinst 因 `IPKG_INSTROOT` 整个跳过 → 新增
+   `files/etc/uci-defaults/99-zz-maofan` 设 `mediaurlbase=/luci-static/maofan`、
+   注册主题、`maofan-collector enable+restart`；`98-factory-defaults`
+   在每次 net 事件复核（保留配置升级也不失效）。
+4. 出厂口径：`wallpaper_mode=gradient`（断网秒开、不拉必应壁纸）、
+   `update_check=0`（固件是 apk 且编译期固化版本，不让 Web 在线升级下 .ipk
+   覆盖内建包）；`auto_nat` / `stun_host` / `wifi_query` 保留上游默认。
+5. `99-zz-theme-fallback` 自愈顺序改 MaoFan → ARGON → Bootstrap；
+   workflow 禁用名单加 Vantage 两包、必留反查改 MaoFan 四件套 + Bootstrap、
+   v39 核查段升级 v40（全部非阻断）；发布说明 / 上游比对 / 文档同步。
+6. **没动**：v39 的 IPv6 全关、br-iptv+IPTV 接口、v38 下载页、v37 发布修复、
+   v36 中文流程树、ttyd 网页终端、自建页面、两份 config 其余全部符号。
+
+**立刻看效果（不用重编）**：`sh tools/MaoFan_现机启用.sh`。v40 固件直接激活；
+旧固件会打印官方一键安装命令（apk 兼容）可先预览，但要**彻底去掉 Vantage
+并固化进固件**，还是得刷 v40 编译出的固件。刷完 Ctrl+F5 / 无痕窗口。
+
+#### R3：低内存 / 低 CPU / 长时间不卡不死
+
+把「用时占用低、长期不卡」当验收口径重查了一遍。**上游 `collector.uc` 默认
+`interval=3` / `history_minutes=15`，对 256MB 光猫偏密**：每 3 秒一整轮采集，
+且每轮把整份 `/tmp/maofan-history.json`（302 个样本 + 每设备 16 点 × 最多
+128 客户端，常驻 tmpfs=RAM）全量序列化重写，约 20 次/分钟。
+
+已固化成 **`interval=10` / `history_minutes=5`**：主循环 20→6 次/分、样本
+302→102、/tmp JSON 缩 2/3，曲线 10 秒一格仍流畅。同时修了 4 处长期隐患：
+restart 挪到 commit 之后（否则采集器读到旧参数）、hotplug 每次 net 事件复核
+防「保留配置升级把 3/15 盖回来」、清理残留 `/tmp/maofan-nat.lock`（用久了
+NAT 检测会永久显示「正在进行」）、`miaplus-apply` 加 cron 幂等（原来无论规则
+变不变每分钟都 `nft -c` + `nft -f` + 写日志，**1440 次/天**，现在未启用时
+一天只跑 1 次）。
+
+**不靠关采集器省资源** —— 关了首页曲线就全空。`homebox` / `fastnet` 也默认
+不动，自查脚本里给了可选的 disable 命令。新增只读的
+`sh tools/长期稳态_现机自查.sh`：刷完当天 / 第 3 天 / 第 7 天各跑一次，比
+`free` 的 available、`/tmp` 占用、`loadavg`、日志刷屏、采集器进程数。
+
+⚠ 沙盒没真机、做不了 7 天烤机；R3 交付的是编译期 + 运行期的确定性加固
+和一把自查尺子，趋势仍需你在真机上量。完整实读证据见
+[`固件修复与配置总览.md`](固件修复与配置总览.md) 文末「附：v40-R3」。
+
+#### 交付后二次复核：修掉一个致命坑
+
+复核发现上游 `maofan-data/root/etc/init.d/maofan-collector` 在 git 里是 **100644**：
+官方 .ipk 靠 `scripts/build-ipk.py` 的 `is_executable()` 打包时补成 755，但我们是
+**源码编译进固件**，Makefile 是 `$(CP) ./root/.`（保留 644）→ 进固件后不可执行，
+`enable` 与开机 rcS 都 Permission denied，**采集器静默不启动、首页曲线全空**。
+
+已四道兜底：`diy-part1.sh` 拷贝后按官方白名单 `chmod 755` + 5 个关键文件 `-x`
+硬断言（缺一早退）；`maofan-data/Makefile` install 段注入 rootfs 级 `chmod 755`
+（不依赖源码树 mode）；`99-zz-maofan` / `98-factory-defaults` /
+`99-zzz-services-boot` / 两个现机脚本在 enable 前补执行位；workflow 核查段加 3 条。
+
+同批还修了：workflow 硬校验禁用名单漏 `luci-app-vantage`/中文包/`luci-theme-argon`、
+v40 核查段一处假 warning（STUN 字面量）、以及三处仍按 Vantage 口径的
+出厂/现机脚本（含一段导致 `sh -n` 报错的残留 CSS heredoc）。完整清单见
+[`固件修复与配置总览.md`](固件修复与配置总览.md) 文末「附：v40 二次复核」。
+
 ### 出厂默认持续生效 + 插件自动同步最新版（v39，2026-12-06）
 
 用户反馈三件事：**委派 IPv6 前缀等 IPv6 都没关**；**`br-iptv` 网桥没建**、

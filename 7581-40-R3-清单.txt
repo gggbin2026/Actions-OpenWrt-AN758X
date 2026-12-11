@@ -1,0 +1,233 @@
+7581-40-R3 交付清单 · 增量包
+生成时间: 2026-12-11 11:35 (Asia/Shanghai)
+平台: Airoha AN7581 · 烽火 HG5585F-CT / Nokia XG-040G-MD
+
+包类型: 增量
+文件数: 20（含本清单）
+未压缩合计: 696713 bytes (680.4 KB)
+
+════ v40：换用 MaoFan，整体移除 Vantage ════
+════ R2：交付后二次复核，修掉 1 个致命坑 + 3 个错误 ════
+       ════ R3：低内存 / 低 CPU / 长时间不卡顿不死机 ════
+
+用户第一轮：「用这个主题吧。之前那个老是修不好，上下还是有错的那个地方，
+把左手边第一个那个显示去掉，那个 APP 都给它去掉，改用这个主题，你去搜一下」。
+用户第二轮：「那复合一下，看看还有没有错误需要修复」。
+       用户第三轮：「编译后的固件使用时，内存和 CPU 占用低，长时间使用不卡顿不死机」。
+
+【一】截图主题识别（联网核验）
+  MaoFan（猫点饭）OpenWrt 主题与家庭网络仪表盘
+  仓库 https://github.com/huladabang/luci-theme-maofan  ·  Apache-2.0 永久免费开源
+  截图页脚 = 1.0.0（2026-12-03）；GitHub 最新 tag = **v1.2.0**（2026-12-06）。
+  四件套：luci-theme-maofan（主题外壳 ucode 模板/登录页/深浅色/68px 侧栏）、
+  luci-app-maofan（首页仪表盘，注册 admin/dashboard「主页」= 左侧第一个）、
+  maofan-data（procd 采集器 + rpcd 后端，数据驻留 /tmp 内存盘）、
+  maofan-stun（约 60KB 纯 C RFC5780 STUN NAT 探测，交叉编译零外部库）。
+  截图那一屏 = 速率/连接数/NAT/实时流量曲线/上网信息/客户端详情抽屉/
+  CPU·内存·存储·双温度/无线网络/物理接口。
+
+【二】线上基线
+  main 最新 3737a2786e（12-07 01:00 自动写 RELEASES.md），前一条 459218cba3
+  「fix: persist defaults and sync latest Vantage」→ **v39 已完整上传**，
+  run 47658814126 success（fw-bundle-20261207-010011）。
+  → 不是漏传文件，是 v39 的 ARGON × Vantage 兼容层在真机仍没根治上下错位。
+  线上 129 文件 / 本地 v39 包 103 文件：102 一致 / 1 差异（RELEASES.md）/ 26 仅线上。
+
+【三】为什么配合度更好
+  冲突根因：ARGON admin.css 用 #view > div:first-child:not(...)（特异性 1,2,1）
+  把 #vt-app 强制 flex+gap；Vantage 的 .vt-app (0,1,0) / :where() (0,0,0) 赢不了
+  → 上下错位、标题压字、右侧裁切。V1/V2/V3 都在事后撤销，上游还在更（已到 v1.3.3）。
+  MaoFan 的主题外壳与仪表盘是**同一项目、共用一套 CSS**，天然不打架，零补丁。
+  官方兼容 23.05 / 24.10 / 25.12+ / Main，opkg 与 apk 都适配，只要求 ucode LuCI；
+  咱底座 Linux 6.18 + apk + ucode LuCI（config 里 luci-compat / rpcd-mod-ucode /
+  liblucihttp-ucode / ucode-mod-{fs,ubus,uci} / rpcd 全 =y），四包依赖一个不缺。
+  IPv6 全关不影响（stun.uc 走 AF_INET + DoH 解析 A 记录）；不编 nlbwmon 也能跑
+  （采集器自动退回内核 nf_conntrack_acct）。
+  已知打折点：Airoha NPU 硬件流卸载会让 conntrack 计数失真（上游 FAQ 明确），
+  实时速率/单设备流量可能偏低；光猫 pon0 在「物理接口」面板未必逐个显示。
+
+【四】删了什么（「APP 都给它去掉」）
+  · 两份 config：luci-app-vantage / luci-i18n-vantage-zh-cn / luci-theme-vantage /
+    luci-theme-argon 全部 is not set；luci-theme-bootstrap 保留作最终 fallback
+  · custom/vantage/ 五个文件全删；diy 的 Vantage clone 段 + VT_TAG + V3 marker 整段移除
+  · ttyd 网页终端等其它插件一律没动
+
+【五】加了什么
+  · 两份 config 新增 4 个 =y：luci-theme-maofan / luci-app-maofan /
+    maofan-data / maofan-stun；nlbwmon 明确不编
+  · diy-part1.sh：ADD_MAOFAN + MF_TAG 每次自动解析上游最新稳定 tag
+    （git ls-remote --tags --refs → sort -V | tail -1，失败回退 v1.2.0，可 MF_TAG 锁定）；
+    四包 Makefile + menu.d + collector.uc + maofan-stun.c 结构硬校验，缺一早退
+  · 99-zz-maofan：激活主题（上游只注册不激活）、注册 luci.themes.Maofan、
+    mediaurlbase=/luci-static/maofan、锁中文、wallpaper_mode=gradient（断网秒开）、
+    update_check=0（不让 Web 在线升级下 .ipk 覆盖 apk 固件内建包）、
+    maofan-collector enable+restart、rpcd reload、清 LuCI 缓存
+  · 99-zz-theme-fallback 自愈顺序 MaoFan → ARGON → Bootstrap；
+    98-factory-defaults 每次 net 事件复核主题/采集器（合法主题不覆盖用户选择）
+  · tools/MaoFan_现机启用.sh：v40 固件直接激活；旧固件打印官方 apk 兼容安装命令
+  · workflow 必留反查改 MaoFan 四件套 + Bootstrap（缺一 exit 1）；v39 核查段 → v40
+  · check-upstream.sh / gen-release-notes.py / README / 总览 / custom/README 同步
+
+【六】★ 二次复核：发现 1 个致命坑 + 3 个错误（R2 全部修复）
+  ①【致命】采集器 init.d 在源码编译路径下没有执行位
+     上游 git：maofan-data/root/etc/init.d/maofan-collector 是 **100644**
+     （codeload tarball 0664）。官方 .ipk 能跑，是因为 scripts/build-ipk.py 的
+     is_executable() 白名单在打包时补成 0755；但我们是源码编译，四个 Makefile
+     都是 $(CP) ./root/.（cp -fpR 保留 644）→ 进固件后不可执行：enable 与开机
+     rcS 都 Permission denied，采集器永远不跑、首页曲线全空，且错误被吞、全程静默。
+     修复四道：
+       a) diy 拷贝后按官方白名单 find -exec chmod 755，5 个关键脚本 -x 硬断言（缺一早退）
+       b) diy 给 maofan-data/Makefile install 段注入 chmod 755 $(1)/etc/init.d/
+          maofan-collector（装进 rootfs 时强制 755，不依赖源码树 mode 能否保留）
+       c) 99-zz-maofan / 98-factory-defaults / 99-zzz-services-boot / 两个现机脚本
+          在 enable 前统一 [ -x ] || chmod 755（幂等，正常固件零写入）
+       d) workflow v40 核查段加 3 条（源码树 chmod / 硬断言 / Makefile 级兜底）
+  ② workflow 硬校验禁用名单**漏项**：luci-app-vantage / luci-i18n-vantage-zh-cn /
+     luci-theme-argon 此前只在非阻断核查里查，误改 config 时不会 exit 1 → 三包补进名单
+  ③ v40 核查段**假 warning**：STUN 那条写成 PKG_NAME:=maofan-stun（diy 里没有该字面量），
+     每次编译都报「缺STUN包校验」→ 改成 maofan-stun/src/maofan-stun.c，整段实跑 0 缺项
+  ④ 三处脚本**仍按 Vantage 口径**：
+     99-zzz-services-boot 服务兜底列表是 vantage → maofan-collector（含执行位兜底）；
+     tools/服务_现机一键.sh 仍向 vantage/app.css 注入 VT_ARGON_FIX_V1 CSS，
+     替换时 heredoc 尾巴残留还导致 sh -n 语法错 → 整段换成 MaoFan 主题/采集器复核并清干净；
+     tools/主题_现机切换.sh 只认 argon|bootstrap（v40 里 argon 已不存在）→ 重写为
+     status|maofan|bootstrap，status 显示 MaoFan 仪表盘/ Vantage 残留 / 采集器执行位
+
+  复核确认没问题的项：clone 函数签名（diy:139 clone <url> <dir> [branch]）匹配；
+  原 Vantage 段逐行比对没丢包索引重建逻辑；主题模板 themes/maofan 与
+  mediaurlbase basename 一致（同 luci-theme-bootstrap 规则）；99-zz-maofan 与
+  theme-fallback 执行顺序正确；无其它包抢 admin/dashboard；被删的 28 个文件
+  不再被 workflow / diy / scripts 引用。
+
+
+【六补】★ R3：低内存 / 低 CPU / 长时间不卡顿不死机（第三轮验收）
+  用户第三轮：「编译后的固件使用时，内存和 CPU 占用低，长时间使用不卡顿不死机」。
+  这一轮不看界面，专查「随时间推移会不会慢慢变慢 / 变满 / 功能悄悄失灵」。
+
+  实读上游 v1.2.0 collector.uc（1043 行）后，确认**唯一新增常驻进程**的
+  默认频率对 256MB 级光猫偏密：
+    · interval=3 → 每 3 秒一整轮 discover_wans / 多次 ubus_call /
+      read_cpu_ticks / query_wireless / poll_known_clients，且 write_history()
+      **每轮把整份** /tmp/maofan-history.json 重新 sprintf('%J')+writefile+rename
+      → 约 **20 次/分钟** 全量序列化。
+    · history_minutes=15 → max_samples = 15*60/3+2 = **302** 个点，叠加每设备
+      16 点 × 最多 128 客户端，整份 JSON 常驻 tmpfs(=RAM)。
+    · conntrack fallback 每 6s（>5000 条 15s）读 /proc/net/nf_conntrack 整表；
+      首轮强制 nf_conntrack_acct=1（功能必需，保留）。
+  上游本身**没有泄漏**：wan_samples / 每设备 history / conntrack flow / daily days
+  全部有 shift() 或 prune 裁剪。问题只是默认频率太奢侈。
+
+  R3 五项改动（全部实锤、可回滚）：
+   ① 99-zz-maofan 固化 interval=10 / history_minutes=5（上游合法 1~30 / 1~60）
+      → 主循环 20→6 次/分、样本 302→102、/tmp JSON 缩 2/3，曲线 10s 一格仍流畅
+   ② restart 挪到 uci commit maofan **之后**：原来先 restart 再 commit，
+      采集器启动时读到的还是旧 interval=3，参数白改
+   ③ 98-factory-defaults 每次 net 事件复核 4 项（值不同才写 + commit + restart），
+      挡住「保留配置升级把 3/15 盖回来、uci-defaults 又不重跑」的静默劣化
+   ④ 清陈旧 /tmp/maofan-nat.lock：上游 rpcd/maofan 用 mkdir 当锁、靠
+      trap rmdir EXIT 释放；进程被 kill -9 / 断电时目录永久残留 → 之后每次点
+      「NAT 检测」都回 started:false,"检测正在进行"，典型的「用久了功能就坏」。
+      按 mtime >120s（探测上限 60s 的两倍）才 rmdir，探测中绝不误删
+   ⑤ miaplus-apply 加 cron 幂等：原来无论规则变不变，每分钟无条件
+      nft -c + nft -f(flush 整表) + logger 一条 → **1440 次/天** fork nft、
+      1440 条日志把 logd 环形缓冲刷满、把 maofan/homebox 日志挤掉。
+      现在先与 /tmp/miaplus.last.nft cmp -s，相同直接 exit 0：
+      未启用上网时间控制时 chain 恒空 → **一天只跑 1 次**；启用时也只有
+      跨时间段那一分钟才重建 + 记日志。校验/加载失败都不更新 LAST，下分钟重试
+
+  附带：tools/MaoFan_现机启用.sh / tools/服务_现机一键.sh 同步补 4 项参数 +
+  restart；新增 **tools/长期稳态_现机自查.sh**（纯只读，刷完当天 / 第 3 天 /
+  第 7 天各跑一次对比）；workflow 核查段加 5 条检查，并把 wallpaper_mode /
+  update_check 两条 grep 从「注释里的等价 UCI 写法」改成实际 u_set 代码行
+  （R3 重写注释后旧字面量消失会误报假 warning）。
+
+  刻意**不改**（避免过度工程）：
+    · 不关 collector —— 关了首页实时曲线/客户端速率全空，那不是低占用
+    · 不关 nf_conntrack_acct —— 关了单设备流量没数据；NPU 硬件流卸载本就绕过 conntrack
+    · homebox / fastnet 默认仍 enable —— 用户要的测速功能，自查脚本里给了可选 disable 命令
+    · iperf3 / tcpdump 编入但不自启 —— 只占 flash，不占 RAM/CPU
+    · 不加 zram/swap —— 光猫上 swap 到 flash 反而更糟
+    · 不编 nlbwmon —— conntrack fallback 有界，多编一个常驻服务更费
+
+  ⚠ 边界：沙盒没真机、跑不了 make、做不了 7 天烤机。R3 交付的是
+    「编译期配置 + 运行期兜底」的确定性加固，外加一把只读尺子
+    （tools/长期稳态_现机自查.sh）让用户自己量趋势。
+    判读标准（看趋势，别看某一秒绝对值）：free 的 available 不持续下降 /
+    /tmp 占用稳定 / loadavg 长期 <1 / logread -e miaplus 不再每分钟一条 /
+    采集器恒定 1 个进程没反复 respawn。刷完当天存一份，第 7 天再跑对比。
+
+【七】验证（R3 全量重跑）
+  ✅ 真实 v1.2.0 源码：四 Makefile / menu.d / 30-luci-theme-maofan「只注册不激活」/
+     postinst IPKG_INSTROOT / build-ipk.py is_executable() 全部核对
+  ✅ MF_TAG 实跑解析 = v1.2.0；官方 .ipk 与源码权限差异实锤
+  ✅ 两份 config 四包 =y / Vantage+ARGON is not set / Bootstrap =y，两台逐项一致
+  ✅ 5 YAML safe_load / 主流程 39 run 块 bash -n 0 错 / env 块内 env 引用 0 处
+  ✅ 全仓 sh/py 静态：3 个 bash-only 脚本按既有口径 bash -n 通过，其余 0 错
+  ✅ v40 核查段整段实跑 = ALL_OK（0 缺项，假 warning 已消除）
+  ✅ 9 处执行位兜底字面量断言全命中
+  ✅ 模拟 diy clone→校验→chmod→Makefile 注入→拷贝：四包落地、5 个 -x 断言通过、
+     Makefile 第 21 行出现 chmod 755 $(1)/etc/init.d/maofan-collector、Vantage 清空、输出无警告
+  ✅ fake UCI：99-zz-maofan 激活/gradient/update_check/enable+restart/二次幂等；
+     theme-fallback 失效自愈 + 不覆盖合法 Bootstrap；hotplug 补注册/自愈/enable
+  ✅ 单机型/双机型下载页各正确，luci-app-vantage 字样 0 处
+  ✅ 上游三层比对 rc=0：配置层 14 一致 / 12 上游差异 / 10 本地定制；
+     第三方层 MaoFan v1.2.0、Vantage v1.3.3（已移除）
+
+  【R3 专项】
+  ✅ 5 YAML safe_load / 主流程 39 run 块 bash -n 0 错
+  ✅ v40 核查段整段实跑 = ALL_OK（0 缺项，含新增 5 条低占用/稳态检查）
+  ✅ fake UCI：99-zz-maofan 从 3/15 漂移 → 固化 10/5，5 项全对；
+     enable→commit→restart 顺序正确；二次幂等
+  ✅ fake UCI：hotplug 保留配置升级兜底 → 3/15 回正 10/5、commit+restart 触发、
+     合法主题不覆盖
+  ✅ 陈旧 NAT 锁（stat stub 模拟 mtime）：200s 前→清掉并记日志；
+     10s 前（探测中）→保留；stat 取不到→保守保留
+  ✅ miaplus-apply 幂等：第 1 次 2×nft + 1×logger 并生成 LAST；
+     第 2/3 次 **0 调用**；规则变化→重建；nft -c 失败→不加载/记日志/不更新 LAST
+  ✅ 全仓 shell / Python 静态（含新增自查脚本）通过
+  ✅ 单机型/双机型下载页、上游三层比对：与 R2 一致，未受影响
+
+【八】上传与现机
+  cp -a ~/7581-40-R3-增量/. .
+  sh 清理Vantage与旧文件.sh            # 删旧补丁与历史遗留，执行后自删
+  sh tools/长期稳态_现机自查.sh        # 刷完当天先存一份基线
+  sh scripts/check-upstream.sh         # 固定动作，只读（三层）
+  git add -A && git commit -m "feat: MaoFan 主题 + 采集器执行位修复 + R3 低占用长期稳态" && git push origin main
+  已刷机立刻看（不用重编）：sh tools/MaoFan_现机启用.sh
+  刷完核对：uci get luci.main.mediaurlbase → /luci-static/maofan；
+  /etc/init.d/maofan-collector status ; logread -e maofan | tail -10
+  ⚠ 刷机别勾「保留配置」；别用 Re-run failed jobs（读触发那一刻的快照）；浏览器 Ctrl+F5。
+  ⚠ 左侧第一个「主页」仍在，但已换成 MaoFan 仪表盘；若连「主页」菜单也不想要，
+     说一声，一行 uci delete 就能回到 LuCI 原生「状态 → 概览」。
+
+【九】口径
+增量包 = 相对【线上 v39 完整态 3737a2786e】的全部改动 + 新增 + R2 复核修复 + R3 低占用加固。
+  共 20 个文件 = 18 个改动/新增 + 清理脚本 + 本清单。
+⚠ v39 已完整上传，本包是纯增量（不累积 v36/v37/v38）。适用：线上是 v39。
+cp -a 不会删线上旧文件 → 必须跑一次 清理Vantage与旧文件.sh（执行后自删），
+删除动作随 git add -A 一起提交。
+
+命名规范见 固件修复与配置总览.md「交付包命名规范」。
+历史 7581-40-R2-*（R2）、7581-40-*（R1）及更早 zip 一律作废，以本 R3 为准。
+
+
+— 文件清单（字节）—
+    174625  .github/workflows/build-ponwrt.yml
+     32859  README.md
+     43995  configs/fiberhome_hg5585f-ct.config
+     44369  configs/nokia_xg-040g-md-ubi.config
+      3515  custom/README.md
+     94600  diy-part1.sh
+      5870  files/etc/hotplug.d/net/98-factory-defaults
+      9048  files/etc/uci-defaults/99-zz-maofan
+      3117  files/etc/uci-defaults/99-zz-theme-fallback
+     13345  files/etc/uci-defaults/99-zzz-services-boot
+      6373  files/usr/sbin/miaplus-apply
+     13287  scripts/check-upstream.sh
+     17598  scripts/gen-release-notes.py
+      4264  tools/MaoFan_现机启用.sh
+      2634  tools/主题_现机切换.sh
+     16120  tools/服务_现机一键.sh
+      4713  tools/长期稳态_现机自查.sh
+    204905  固件修复与配置总览.md
+      1476  清理Vantage与旧文件.sh

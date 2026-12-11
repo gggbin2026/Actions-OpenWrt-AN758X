@@ -182,12 +182,18 @@ fi
 #     ⚠ v33：igmpproxy 已整组移除（与 rtp2httpd 抢 IGMP 加入），
 #       这里再加一道显式 disable，兜住「保留配置」升级带回的旧 rc.d 链接。
 # ---------------------------------------------------------------------------
-for SVC in ttyd taskplan watchdog vantage nft-qos fastnet homebox rtp2httpd; do
+# ★ v40：vantage 服务已整体移除，改由 maofan-collector 提供首页数据。
+#   ⚠ 上游 git 源码里这个 init.d 是 100644，diy 已补 755；这里再兜一次执行位，
+#     避免「编译期漏补 → [ -x ] 静默跳过 → 采集器没 enable」。
+if [ -f /etc/init.d/maofan-collector ]; then
+  [ -x /etc/init.d/maofan-collector ] || chmod 755 /etc/init.d/maofan-collector 2>/dev/null || :
+fi
+for SVC in ttyd taskplan watchdog maofan-collector nft-qos fastnet homebox rtp2httpd; do
   if [ -x "/etc/init.d/$SVC" ]; then
     /etc/init.d/"$SVC" enable 2>/dev/null || true
   fi
 done
-log "通用服务 enable 兜底完成（ttyd / taskplan / watchdog / vantage / nft-qos / fastnet / homebox / rtp2httpd）"
+log "通用服务 enable 兜底完成（ttyd / taskplan / watchdog / maofan-collector / nft-qos / fastnet / homebox / rtp2httpd）"
 
 # ---------------------------------------------------------------------------
 # 3d) v33：igmpproxy 显式关闭（编译期已删包，这里处理旧 overlay 残留）

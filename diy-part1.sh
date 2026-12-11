@@ -45,8 +45,9 @@ CUSTOM_DIR="${GITHUB_WORKSPACE:-$PWD}/custom"
 #   （都是内网测速），但形态不同：FastNet 是 iStore 应用卡片，Homebox 是
 #   浏览器直接开 :3300 测「客户端 ↔ 路由」吞吐。两者可共存，端口不冲突。
 #
-#   luci-app-vantage 同样不在官方 feeds，走上面 clone 段；它依赖的
-#   rpcd-mod-ucode / ucode-mod-* 全在底座主仓库，不需要额外 feed。
+#   ★ v40：MaoFan（猫点饭）主题四件套不在官方 feeds，走下面 clone 段；
+#   依赖 luci-base / ucode / ucode-mod-{fs,ubus,uci} / rpcd 全在底座主仓库，
+#   不需要额外 feed。Vantage 统计 APP 已整体移除（与 ARGON CSS 打架修不好）。
 ADD_AIROHA_NPU=true    # luci-app-airoha-npu：Airoha SoC 状态页（NPU/CPU/Frame Engine/PPE）
 # ---------------------------------------------------------
 # naoki66/luci-app-airoha —— ★ 本版已移除（2026-11-23，用户「只要 ONU 就行」）
@@ -72,7 +73,7 @@ ADD_AIROHA_FANCONTROL=false
 ADD_AIROHA_MESH=false
 ADD_AIROHA_NPU_V2=false
 AIROHA_PKGS=""
-ADD_FLUENT=false       # ★ 去重：第三个主题（Vantage/bootstrap 已够），config 无 =y，白 clone
+ADD_FLUENT=false       # ★ 去重：第三个主题（v40 用 MaoFan + Bootstrap 回退已够），config 无 =y，白 clone
 ADD_FLUENT_LITE=false  # luci-theme-fluent-lite：轻量版（与 fluent 互斥，二选一）
 ADD_FLUENT_DASH=false  # luci-mod-fluentdashboard：可选状态概览卡片
 ADD_PASSWALL=true      # luci-app-passwall（只用 feeds 的依赖包）
@@ -94,8 +95,11 @@ ADD_GECOOSAC=true      # ★ 仅 040G-MD 生效（段内按 PROFILE 判定），
 ADD_DDNS=true          # ★ ddns-scripts + luci-app-ddns（官方 feeds 自带，无需 clone，只写 config）
 ADD_NFT_QOS=true       # ★ nft-qos + luci-app-nft-qos（官方 packages/luci feeds 自带，无需 clone，只写 config）
 ADD_HOMEBOX=true       # ★ 2026-11-24 用户要求恢复：Homebox 默认自启 :3300，三件套已回位
-ADD_VANTAGE=true       # ★ v35 恢复：luci-app-vantage 统计界面/仪表盘 app（只要统计结果及界面）
-ADD_VANTAGE_THEME=false # ★ v35 停用：用户要回上游 ARGON 主题，不要 Vantage 主题外壳（代码保留可逆）
+ADD_MAOFAN=true        # ★ v40：MaoFan 猫点饭主题 + 仪表盘四件套（自动同步上游最新 tag）
+# ★ v40 已整体移除：ADD_VANTAGE / ADD_VANTAGE_THEME / luci-app-vantage / luci-i18n-vantage-zh-cn
+#   原因：ARGON 主题 admin.css 与 Vantage 仪表盘 CSS 特异性冲突，v35~v39 的 V1/V2/V3
+#   兼容层始终没根治上下错位。MaoFan 自带「主题外壳 + 仪表盘」同一套 CSS，天然不冲突。
+#   如需回退：恢复两段 config 符号 + 本文件 Vantage clone 段即可，其余脚本未依赖它。
 ADD_EASYTIER=false     # ★ 去重：与 Tailscale 同为异地组网，两者 config 都无 =y → 都关（省 Rust 编译）
 ADD_POWEROFF=true      # luci-app-poweroffdevice（关机）
 ADD_OWQ_WOL=true       # luci-app-owq-wol（网络唤醒，依赖 etherwake）
@@ -606,134 +610,161 @@ if [ "$ADD_HOMEBOX" = "true" ]; then
   fi
 fi
 
-# --- 主题 / 统计界面（v39：ARGON 主题 + Vantage 统计 app，自动跟随最新）------
-# 上游 anothaDev/luci-theme-vantage 同一个仓库提供三个包：
-#   luci-theme-vantage      → 主题外壳（侧边栏/登录页/Ctrl+K/明暗）  ❌ 明确不装
-#   luci-app-vantage        → 实时网络统计界面/仪表盘 app            ✅ 只装它
-#   luci-app-vantage-aps    → 配对其它 AP 的扩展                      ❌ 不装
+# --- 主题 / 仪表盘（v40：MaoFan 猫点饭，自动同步最新 tag）------------------
+# 用户 2026-12-11：「之前那个老是修不好，上下还是有错的那个地方……把那个
+#   左手边第一个那个显示给它去掉，那个 APP 都给它去掉，改用这个主题」。
+#   截图识别：MaoFan（猫点饭）主题 1.0.0，Apache-2.0 开源
+#   https://github.com/huladabang/luci-theme-maofan
 #
-# ★ 用户 2026-12-06 明确要求：「下次编译，都要先同步最新版本编入到固件里来」。
-#   核查实锤：v35~v38 一直锁 **v1.1.1**（2026-11 初），而上游客已到
-#   **v1.3.1**（2026-12-04，期间 v1.2.0 / 1.2.1 / 1.2.2 / 1.2.3 / 1.3.0
-#   共 5 个正式版 + 大量修复）。用户怀疑「仪表盘显示还是不正常，是没用
-#   最新版本导致的吗」—— 判断正确，版本落后是主因之一。
+# 为什么它比「ARGON + luci-app-vantage + 兼容层」配合度好：
+#   · 冲突根源是**两套独立 CSS**：ARGON 的 admin.css 用 ID+伪类把 #vt-app
+#     强制 flex 化（特异性 1,2,1），Vantage 的 .vt-app (0,1,0) / :where()
+#     赢不了 → 卡片错位、标题压字、上下堆叠错乱。v35~v39 的 V1/V2/V3
+#     补丁都是在「事后撤销」，上游一改版就又要重算。
+#   · MaoFan 是**同一个项目的主题外壳 + 仪表盘 App**：
+#     luci-theme-maofan 提供 ucode 模板 / header / sysauth / CSS，
+#     luci-app-maofan 提供 admin/dashboard「主页」视图，两者共用一套设计，
+#     不存在第三方 app 与主题抢 CSS 的问题，也不需要任何兼容补丁。
+#   · 它自带左侧「主页」菜单（zzz-luci-app-maofan.json → maofan/overview），
+#     正好接管 Vantage 让出来的位置；用户要的「把错的那个显示去掉」= 不再
+#     编入 luci-app-vantage，首页改由 MaoFan 渲染。
 #
-# ★ v39 两条改造：
-#   ① VT_TAG 每次编译自动解析上游最新稳定 tag（git ls-remote，排除
-#      test/beta/rc），失败才回退到 VT_TAG_FALLBACK。可用 workflow 环境变量
-#      VT_TAG=v1.3.1 强制锁定（上游新版万一炸了，一键回退）。
-#      日志会打印「本次 tag / 最新 tag」，每次编译都能看到同步结果。
-#   ② 兼容层从「整文件覆盖」改成「纯补丁片段追加」。
-#      旧做法 custom/vantage/app.css 是 **v1.1.1 全文 + V2 补丁**，
-#      直接 cp 会把新版 CSS/JS 全量降级（v1.3.1 的 app.css 134832 B、
-#      overview.js 370829 B，比 v1.1.1 大 10KB / 90KB），新版功能样式
-#      全丢，反而更乱。现在只 cat >> 追加补丁，上游任何版本都不被覆盖，
-#      且补丁是仓库静态文件、反复编译逐字节可复现（满足「文件放仓库」）。
+# 四件套（均 Apache-2.0，源码在仓库 packages/ 下，架构无关除 maofan-stun）：
+#   luci-theme-maofan  主题外壳（ucode 模板 / 登录页 / 深浅色 / 移动端）
+#   luci-app-maofan    仪表盘 App（DEPENDS +luci-base +maofan-data）
+#   maofan-data        procd 采集器 + rpcd 后端（DEPENDS +ucode +ucode-mod-fs/ubus/uci +rpcd）
+#   maofan-stun        约 60KB 纯 C RFC5780 STUN NAT 探测（TARGET_CC 交叉编译，零外部库）
+# 可选 nlbwmon 不编入：采集器会自动探测，缺失时用内核 nf_conntrack_acct 兜底
+#   （README 明确「零额外依赖开箱即用」）。
 #
-# ⚠ 上游 v1.1.1 → v1.3.1 的 loadCss() 都只在 adoptedStyleSheets 可用时
-#   注入 CSS，否则直接 return → 老 WebView 下整页无样式。V3 兜底补丁
-#   不改动上游函数，独立注入普通 <style>，任何版本都安全。
-#   ARGON admin.css 的 `#view > div:first-child:not(...)` 强制 flex 也仍在，
-#   V3 CSS 补丁（#vt-app + !important）继续需要。
+# ★ 「每次编译都要先同步最新版本」：MF_TAG 每次自动解析上游最新稳定 tag，
+#   git ls-remote --tags --refs → sort -V | tail -1（排除 test/beta/rc），
+#   失败回退 MF_TAG_FALLBACK。可用环境变量 MF_TAG=vX.Y.Z 强制锁定。
+#   日志 #16 会打印「第三方插件已同步最新版本: MaoFan ...」。
 #
-# ⚠ Argon 主题包自带 uci-defaults 会设 mediaurlbase；「保留配置」升级时
-#   旧值可能指向已删除的 /luci-static/vantage → 白屏，由
-#   files/etc/uci-defaults/99-zz-theme-fallback 自愈（ARGON 口径）。
+# ⚠ 编译进固件时 postinst 的 [ -n "$IPKG_INSTROOT" ] 会 exit 0，所以
+#   主题的「注册/激活」、采集器的 enable 全部由 files/etc/uci-defaults/99-zz-maofan
+#   与 hotplug.d/net/98-factory-defaults 做实（v39 学到的执行链教训）。
 # ------------------------------------------------------------------------
 
-VT_REPO='https://github.com/anothaDev/luci-theme-vantage'
-VT_TAG_FALLBACK='v1.3.1'
-if [ -z "${VT_TAG:-}" ]; then
-  VT_TAG="$(git ls-remote --tags --refs "$VT_REPO" 2>/dev/null \
+MF_REPO='https://github.com/huladabang/luci-theme-maofan'
+MF_TAG_FALLBACK='v1.2.0'
+if [ -z "${MF_TAG:-}" ]; then
+  MF_TAG="$(git ls-remote --tags --refs "$MF_REPO" 2>/dev/null \
     | awk -F/ '{print $NF}' \
     | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
     | sort -V | tail -1)"
-  if [ -n "$VT_TAG" ]; then
-    echo "✅ 第三方插件已同步最新版本: luci-app-vantage $VT_TAG（$VT_REPO）"
+  if [ -n "$MF_TAG" ]; then
+    echo "✅ 第三方插件已同步最新版本: MaoFan 猫点饭 $MF_TAG（$MF_REPO）"
   else
-    VT_TAG="$VT_TAG_FALLBACK"
-    echo "::warning::查上游最新 tag 失败（网络/限流），回退到已验证版本 $VT_TAG；本次不阻断编译"
+    MF_TAG="$MF_TAG_FALLBACK"
+    echo "::warning::查 MaoFan 最新 tag 失败（网络/限流），回退到已验证版本 $MF_TAG；本次不阻断编译"
   fi
 else
-  echo "ℹ VT_TAG 由环境变量锁定为 $VT_TAG（不同步最新版）"
+  echo "ℹ MF_TAG 由环境变量锁定为 $MF_TAG（不同步最新版）"
 fi
-echo "   回退基准: $VT_TAG_FALLBACK  |  本次生效: $VT_TAG"
+echo "   回退基准: $MF_TAG_FALLBACK  |  本次生效: $MF_TAG"
 
-# ① Vantage 主题外壳：停用。整段保留只为可逆，false 时一行都不执行。
-if [ "$ADD_VANTAGE_THEME" = "true" ]; then
-  echo "::warning::ADD_VANTAGE_THEME 被打开 —— 本版用 ARGON 主题，不要 Vantage 主题外壳"
-  VT_TMP="$(mktemp -d)/vantage-theme"
-  if ! clone "$VT_REPO" "$VT_TMP" "$VT_TAG" \
-     || [ ! -f "$VT_TMP/luci-theme-vantage/Makefile" ]; then
-    echo "::error::luci-theme-vantage $VT_TAG 拉取失败或结构变化"
+if [ "$ADD_MAOFAN" = "true" ]; then
+  MF_TMP="$(mktemp -d)/maofan"
+  if ! clone "$MF_REPO" "$MF_TMP" "$MF_TAG" \
+     || [ ! -f "$MF_TMP/packages/luci-app-maofan/Makefile" ]; then
+    echo "::error::MaoFan $MF_TAG 拉取失败或目录结构变化，直接早退（不编没主题的固件）"
     exit 1
   fi
-  VT_SRC="$VT_TMP/luci-theme-vantage"
-  for f in Makefile \
-           root/etc/uci-defaults/30_luci-theme-vantage \
-           po/zh_Hans/vantage-theme.po; do
-    [ -f "$VT_SRC/$f" ] || { echo "::error::luci-theme-vantage $VT_TAG 缺 $f"; exit 1; }
+  # 结构硬校验：四包 Makefile + 关键文件，缺一个早退，别等 1.5 小时
+  for p in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+    [ -f "$MF_TMP/packages/$p/Makefile" ] \
+      || { echo "::error::MaoFan $MF_TAG 缺 packages/$p/Makefile"; exit 1; }
+    grep -qF "PKG_NAME:=$p" "$MF_TMP/packages/$p/Makefile" \
+      || { echo "::error::MaoFan $p 的 PKG_NAME 变了，请核对 $MF_TAG"; exit 1; }
   done
-  rm -rf "$PKG_DIR/luci-theme-vantage"
-  cp -a "$VT_SRC" "$PKG_DIR/luci-theme-vantage"
-  echo "✅ 已拷贝: luci-theme-vantage $VT_TAG（可逆开关，默认不走这里）"
-  rm -rf "$VT_TMP"
-fi
+  for f in \
+    luci-app-maofan/root/usr/share/luci/menu.d/zzz-luci-app-maofan.json \
+    luci-app-maofan/root/usr/share/rpcd/acl.d/luci-app-maofan.json \
+    luci-theme-maofan/root/etc/uci-defaults/30-luci-theme-maofan \
+    luci-theme-maofan/ucode/template/themes/maofan/header.ut \
+    maofan-data/root/etc/init.d/maofan-collector \
+    maofan-data/root/usr/share/maofan/collector.uc \
+    maofan-data/root/usr/libexec/rpcd/maofan \
+    maofan-stun/src/maofan-stun.c; do
+    [ -f "$MF_TMP/packages/$f" ] \
+      || { echo "::error::MaoFan $MF_TAG 缺关键文件 $f（结构变了？）"; exit 1; }
+  done
+  # 注册项必须是 admin/dashboard，且路径指向 maofan/overview
+  grep -qF '"admin/dashboard"' "$MF_TMP/packages/luci-app-maofan/root/usr/share/luci/menu.d/zzz-luci-app-maofan.json" \
+    || { echo "::error::MaoFan 首页菜单注册项变了"; exit 1; }
+  grep -qF 'maofan/overview' "$MF_TMP/packages/luci-app-maofan/root/usr/share/luci/menu.d/zzz-luci-app-maofan.json" \
+    || { echo "::error::MaoFan 首页视图路径变了"; exit 1; }
 
-# ② Vantage 统计界面 app —— 唯一启用的那个包
-# 上游自带 po/zh_Hans/vantage.po → luci-i18n-vantage-zh-cn。
-# 依赖已核对底座 pbs05/ponwrt master：rpcd / rpcd-mod-ucode /
-#   ucode-mod-{fs,uci,ubus,rtnl,nl80211} 全部真实存在（v1.3.1 Makefile 亦含）。
-if [ "$ADD_VANTAGE" = "true" ]; then
-  VT_TMP="$(mktemp -d)/vantage"
-  if clone "$VT_REPO" "$VT_TMP" "$VT_TAG" \
-     && [ -f "$VT_TMP/luci-app-vantage/Makefile" ]; then
-    VT_MK="$VT_TMP/luci-app-vantage/Makefile"
-    grep -q 'LUCI_DEPENDS.*rpcd-mod-ucode' "$VT_MK" \
-      || { echo "::error::luci-app-vantage $VT_TAG Makefile 依赖结构变了"; exit 1; }
-    [ -f "$VT_TMP/luci-app-vantage/po/zh_Hans/vantage.po" ] \
-      || { echo "::error::缺 po/zh_Hans/vantage.po，中文包生成不了"; exit 1; }
-    [ -f "$VT_TMP/luci-app-vantage/root/usr/share/luci/menu.d/zz-luci-app-vantage.json" ] \
-      || { echo "::error::缺 menu.d 注册文件，统计界面菜单不会出现"; exit 1; }
-    rm -rf "$PKG_DIR/luci-app-vantage" && cp -r "$VT_TMP/luci-app-vantage" "$PKG_DIR/"
-    rm -rf "$PKG_DIR/luci-theme-vantage" 2>/dev/null || true
-    echo "✅ 已拷贝: luci-app-vantage $VT_TAG（统计界面，含 zh_Hans 中文 po；主题未拷贝）"
+  # ★ 与现有第三方包一致，直接放 $PKG_DIR（package/custom/<包>），
+  #   make defconfig 会重新扫描并生成 tmp/.config-package.in，无需 feeds install。
+  for p in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+    rm -rf "$PKG_DIR/$p"
+    cp -r "$MF_TMP/packages/$p" "$PKG_DIR/" \
+      || { echo "::error::拷贝 MaoFan $p 到 $PKG_DIR 失败"; exit 1; }
+  done
+  # ---------------------------------------------------------------
+  # ★★ 致命坑（2026-12-11 复核发现）：上游 git 源码里
+  #   maofan-data/root/etc/init.d/maofan-collector 是 **100644**
+  #   （codeload tarball 里 0664，不可执行）。官方发布的 .ipk 之所以能跑，
+  #   是因为 scripts/build-ipk.py 的 is_executable() 白名单
+  #   （'etc/init.d/' / 'rpcd/maofan' / 'libexec/maofan-run' / uci-defaults）
+  #   在打包时把它补成了 0755。
+  #   但我们是「源码编译进固件」：MaoFan 的 Makefile 是
+  #       $(CP) ./root/. $(1)/        ← cp -fpR，原样保留 644
+  #   → /etc/init.d/maofan-collector 进固件后不可执行：
+  #       · uci-defaults 里 enable 直接 Permission denied
+  #       · 开机 rcS 直接执行 /etc/rc.d/S95maofan-collector 也 Permission denied
+  #       · 采集器永远不跑，首页实时曲线/客户端速率全空，且全程静默无报错
+  #   所以这里按官方 is_executable() 白名单，在拷进 package/custom 后补 755。
+  # ---------------------------------------------------------------
+  for pkg in maofan-data luci-theme-maofan luci-app-maofan maofan-stun; do
+    [ -d "$PKG_DIR/$pkg/root" ] || continue
+    find "$PKG_DIR/$pkg/root" -type f \( \
+        -path '*/etc/init.d/*' -o -path '*/etc/uci-defaults/*' \
+        -o -path '*/usr/libexec/rpcd/*' -o -name 'maofan-run' \
+        -o -name 'maofan-upgrade.sh' \) -exec chmod 755 {} + 2>/dev/null || true
+  done
+  # 硬断言：这几个文件必须可执行，否则早退，别编出个"看得见但没数据"的固件
+  for f in maofan-data/root/etc/init.d/maofan-collector \
+           maofan-data/root/usr/libexec/rpcd/maofan \
+           maofan-data/root/usr/libexec/maofan-run \
+           maofan-data/root/usr/libexec/maofan-upgrade.sh \
+           luci-theme-maofan/root/etc/uci-defaults/30-luci-theme-maofan; do
+    [ -x "$PKG_DIR/$f" ] \
+      || { echo "::error::MaoFan $f 缺执行位（上游 git 是 100644，源码编译不会自动补 755）；检查上面的 chmod 段"; exit 1; }
+  done
+  echo "✅ 已补执行位（对齐官方 build-ipk.py 的 is_executable 白名单）"
 
-    # ★ v39：纯补丁片段追加，绝不覆盖上游全文（升版本不降级）
-    VT_HTDOCS="$PKG_DIR/luci-app-vantage/htdocs/luci-static/resources"
-    CSS_PATCH="$CUSTOM_DIR/vantage/argon-fix.css"
-    JS_PATCH="$CUSTOM_DIR/vantage/css-fallback.js"
-    APP_CSS="$VT_HTDOCS/vantage/app.css"
-    OV_JS="$VT_HTDOCS/view/vantage/overview.js"
-    FW_JS="$VT_HTDOCS/view/vantage/firewall.js"
-    for f in "$CSS_PATCH" "$JS_PATCH" "$APP_CSS" "$OV_JS" "$FW_JS"; do
-      [ -f "$f" ] || { echo "::error::缺 $f（$VT_TAG 结构变了？补丁无法应用）"; exit 1; }
-    done
-    grep -qF 'VT_ARGON_FIX_V3' "$CSS_PATCH" \
-      || { echo "::error::argon-fix.css 缺 V3 marker"; exit 1; }
-    grep -qF 'VT_CSS_FALLBACK_V3' "$JS_PATCH" \
-      || { echo "::error::css-fallback.js 缺 V3 marker"; exit 1; }
-
-    if ! grep -qF 'VT_ARGON_FIX_V3' "$APP_CSS"; then
-      cat "$CSS_PATCH" >> "$APP_CSS" || { echo "::error::追加 ARGON 兼容层失败"; exit 1; }
-    fi
-    for js in "$OV_JS" "$FW_JS"; do
-      if ! grep -qF 'VT_CSS_FALLBACK_V3' "$js"; then
-        cat "$JS_PATCH" >> "$js" || { echo "::error::追加 CSS 加载兜底失败"; exit 1; }
-      fi
-    done
-    grep -qF 'VT_ARGON_FIX_V3' "$APP_CSS" \
-      || { echo "::error::上游 app.css 未带上 V3 兼容层"; exit 1; }
-    grep -qF 'VT_CSS_FALLBACK_V3' "$OV_JS" \
-      || { echo "::error::overview.js 未带上加载兜底"; exit 1; }
-    grep -qF 'VT_CSS_FALLBACK_V3' "$FW_JS" \
-      || { echo "::error::firewall.js 未带上加载兜底"; exit 1; }
-    echo "✅ Vantage $VT_TAG：ARGON 兼容层 V3 + CSS 加载兜底已追加（上游全文未改动）"
-    rm -rf "$VT_TMP"
-  else
-    echo "::error::luci-app-vantage $VT_TAG 拉取失败或结构变化，直接早退"
-    exit 1
+  # ---------------------------------------------------------------
+  # 第二道保险：在 maofan-data 的 Makefile 安装阶段也强制 chmod。
+  # 理由：$(CP) ./root/. 是 cp -fpR，依赖「源码树里已经是 755」；
+  # 万一构建环境不保留 mode、或上游把 install 换成 INSTALL_CONF，
+  # 源码树那道就白了。直接在装进 rootfs 时再 chmod 一次最稳。
+  # 用 sed 精确插在 $(CP) ./root/. $(1)/ 之后，并断言注入成功。
+  # ---------------------------------------------------------------
+  MF_DATA_MK="$PKG_DIR/maofan-data/Makefile"
+  if grep -qF '$(CP) ./root/. $(1)/' "$MF_DATA_MK" \
+     && ! grep -qF 'chmod 755 $(1)/etc/init.d/maofan-collector' "$MF_DATA_MK"; then
+    # 不用 sed -i：它在某些文件系统上会打印「preserving permissions」警告，
+    # 且会重建文件。输出到临时文件再 cat 覆写，保留原 mode、干净无警告。
+    MF_MK_NEW="$(mktemp)"
+    sed '/\$(CP) \.\/root\/\. \$(1)\//a\\tchmod 755 $(1)/etc/init.d/maofan-collector' \
+      "$MF_DATA_MK" > "$MF_MK_NEW" \
+      || { echo "::error::给 maofan-data/Makefile 注入 chmod 失败"; exit 1; }
+    cat "$MF_MK_NEW" > "$MF_DATA_MK" || { echo "::error::回写 Makefile 失败"; exit 1; }
+    rm -f "$MF_MK_NEW"
   fi
+  grep -qF 'chmod 755 $(1)/etc/init.d/maofan-collector' "$MF_DATA_MK" \
+    || { echo "::error::maofan-data/Makefile 缺 rootfs 级 chmod（上游 install 段结构变了？）"; exit 1; }
+  echo "✅ maofan-data/Makefile 安装阶段也强制 755（双保险）"
+
+  # 绝不能残留 Vantage（两套 app 都注册 admin/dashboard，会抢首页）
+  rm -rf "$PKG_DIR/luci-app-vantage" "$PKG_DIR/luci-theme-vantage" 2>/dev/null || true
+  echo "✅ 已拷贝 MaoFan 四件套 $MF_TAG 到 $PKG_DIR/（Vantage 目录已清空）"
+  echo "   首页：admin/dashboard → maofan/overview；主题：/luci-static/maofan"
+  rm -rf "$MF_TMP"
 fi
 
 # --- SmartDNS【本版已移除】-------------------------------------------
@@ -1470,10 +1501,9 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
   # ★ 2026-11-24：Homebox 已恢复（=y + ADD_HOMEBOX=true + files 三件套）。
   #   OpenClash / MosDNS / Tailscale / EasyTier / Fluent 仍为 false，条件式校验跳过。
   [ "$ADD_HOMEBOX"    = "true" ] && REQUIRED="$REQUIRED homebox luci-app-homebox"
-  # 定制增强：只校验 app 本体；中文包 luci-i18n-vantage-zh-cn 由 luci.mk 按 po 动态生成，
-  # 不在 package 目录里以独立目录出现，放进这里会误报「未进索引」。
-  [ "$ADD_VANTAGE_THEME" = "true" ] && REQUIRED="$REQUIRED luci-theme-vantage"
-  [ "$ADD_VANTAGE"       = "true" ] && REQUIRED="$REQUIRED luci-app-vantage"
+  # ★ v40：MaoFan 四件套都有实体目录，全部进包索引校验；
+  #   Vantage（luci-app-vantage / 中文包 / 主题外壳）已整体移除，不再校验。
+  [ "$ADD_MAOFAN" = "true" ] && REQUIRED="$REQUIRED luci-theme-maofan luci-app-maofan maofan-data maofan-stun"
   # 本轮 6 个新插件：只校验「有实体目录」的包本体；中文包由 luci.mk 动态生成，
   # 放进来会误报「未进索引」。kmod-oaf / snmpd-nossl / bash / ttyd 是 feed 自带，
   # 也不进 REQUIRED（靠 config 的 =y + workflow 自检兜底）。

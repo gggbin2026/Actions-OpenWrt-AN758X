@@ -239,7 +239,7 @@ if [ -x /etc/init.d/p910nd ]; then
   /etc/init.d/p910nd restart 2>/dev/null || true
   echo "  p910nd       : ✅ 已默认启用（插上打印机即用 :9100）"
 fi
-for SVC in ttyd taskplan watchdog vantage nft-qos fastnet homebox; do
+for SVC in ttyd taskplan watchdog maofan-collector nft-qos fastnet homebox; do
   [ -x "/etc/init.d/$SVC" ] && /etc/init.d/"$SVC" enable 2>/dev/null || true
 done
 # 统一 reload：让组播放行 include 生效
@@ -251,7 +251,7 @@ echo "  USB 打印 p910nd 已默认启用，插上打印机即用 :9100"
 
 # =====================================================================
 # ★ v21 段（2026-11-29）：IPv6 全关 / 顺序分配 IP / 双频无线 /
-#   rtp2httpd 仅 4022 / Vantage 仪表盘主题补丁 / 文件传输目录
+#   rtp2httpd 仅 4022 / MaoFan 主题与采集器 / 文件传输目录
 # =====================================================================
 echo "---- v21: IPv6 全关 + 顺序分配 IP ----"
 uci -q delete network.globals.dhcp_default_duid 2>/dev/null
@@ -299,29 +299,29 @@ uci -q commit rtp2httpd && /etc/init.d/rtp2httpd restart 2>/dev/null
 echo "  HTTP listen → $(uci -q get rtp2httpd.@rtp2httpd[0].listen)"
 echo "  FCC UDP 池 → $(uci -q get rtp2httpd.@rtp2httpd[0].fcc_listen_port_range)"
 
-echo "---- v21: Vantage 仪表盘 ARGON 主题补丁 ----"
-VC=/www/luci-static/resources/vantage/app.css
-if [ -f "$VC" ] && ! grep -qF 'VT_ARGON_FIX_V1' "$VC"; then
-  cat >> "$VC" <<'VCSS'
-
-/* VT_ARGON_FIX_V1：标题条/文字裁切/卡片溢出（现机注入） */
-.vt-app.vt-app :is(h1,h2,h3,h4,h5,h6,legend,fieldset) {
-  background: transparent; background-image: none; box-shadow: none;
-  text-shadow: none; border: 0; border-radius: 0; color: inherit;
-  height: auto; min-height: 0; max-height: none; line-height: 1.25;
-  margin: 0; padding: 0; text-indent: 0; white-space: normal; overflow: visible; float: none;
-}
-.vt-app.vt-app .vt-body { max-width: 100%; overflow-x: clip; }
-.vt-app.vt-app :is(.vt-tile,.vt-chip,.vt-ov,.vt-head-text) { min-width: 0; max-width: 100%; }
-#maincontent:has(#vt-app) > :is(h1,h2,h3) {
-  background: transparent; background-image: none; box-shadow: none;
-  height: auto; min-height: 0; line-height: 1.3; overflow: visible; border-bottom: 0;
-}
-VCSS
-  echo "  ✅ 已注入，Ctrl+F5 刷新仪表盘"
+echo "---- v40: MaoFan 主题 / 采集器 ----"
+if [ -d /www/luci-static/maofan ]; then
+  uci -q set luci.themes.Maofan=/luci-static/maofan
+  uci -q set luci.main.mediaurlbase=/luci-static/maofan
+  uci -q commit luci
+  # R3 低占用口径：上游默认 3s/15min 太密，10s/5min 曲线仍流畅
+  uci -q set maofan.main.interval='10'
+  uci -q set maofan.main.history_minutes='5'
+  uci -q set maofan.main.wallpaper_mode='gradient'
+  uci -q set maofan.main.update_check='0'
+  uci -q commit maofan
+  if [ -f /etc/init.d/maofan-collector ]; then
+    [ -x /etc/init.d/maofan-collector ] || chmod 755 /etc/init.d/maofan-collector 2>/dev/null || :
+    [ -x /etc/init.d/maofan-collector ] && /etc/init.d/maofan-collector enable 2>/dev/null || true
+    # 参数改了必须 restart，collector.uc 只在启动时读 cfg
+    [ -x /etc/init.d/maofan-collector ] && /etc/init.d/maofan-collector restart 2>/dev/null || true
+  fi
+  echo "  ✅ mediaurlbase=$(uci -q get luci.main.mediaurlbase 2>/dev/null) / 采集器执行位=$([ -x /etc/init.d/maofan-collector ] && echo OK || echo 缺失) / 采集 $(uci -q get maofan.main.interval 2>/dev/null)s"
+  echo "  浏览器 Ctrl+F5（LuCI 缓存旧 CSS）"
 else
-  echo "  ℹ 已是最新或文件不存在"
+  echo "  ℹ 本固件未编入 MaoFan（旧固件请用 sh tools/MaoFan_现机启用.sh）"
 fi
+
 
 echo "---- v21: 文件传输目录 ----"
 mkdir -p /www/upload && chmod 0755 /www/upload

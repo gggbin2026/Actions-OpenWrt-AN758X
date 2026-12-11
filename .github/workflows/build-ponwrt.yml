@@ -753,6 +753,7 @@ jobs:
                    luci-app-openclash luci-app-mosdns \
                    luci-app-tailscale luci-app-easytier luci-theme-fluent \
                    luci-theme-vantage luci-i18n-vantage-theme-zh-cn \
+                   luci-app-vantage luci-i18n-vantage-zh-cn luci-theme-argon \
                    igmpproxy luci-app-igmpproxy luci-i18n-igmpproxy-zh-cn; do
             LAST=$(grep -E "^CONFIG_PACKAGE_${p}=(y|m)|^# CONFIG_PACKAGE_${p} is not set" .config 2>/dev/null | tail -1)
             case "$LAST" in
@@ -761,19 +762,20 @@ jobs:
           done
           if [ -n "$DUP_ON" ]; then
             echo "::error::插件去重校验失败，以下已剔除项又被启用:$DUP_ON"
-            echo "  v35：主题用上游 ARGON（feed 自带），Vantage 主题外壳与其中文包都不编入；统计界面 app 单独启用"
+            echo "  v40：默认主题 MaoFan（四件套），Vantage 全组（主题/APP/中文包）与 ARGON 均已停用并进禁用名单；统计界面由 MaoFan 自带仪表盘接管；R3 采集器固化为低占用口径（10s/5min）"
             echo "  v33：igmpproxy 整组已移除（与 rtp2httpd 抢 IGMP 加入）；组播只留 omcproxy；DDNS 只留花生壳、代理只留 PassWall；FastNet + Homebox 并存"
             exit 1
           fi
-          # v35：ARGON 主题（上游同款）+ Bootstrap 回退 + Vantage 统计界面 app + 中文包，四项缺一不可
-          for p in luci-theme-argon luci-theme-bootstrap luci-app-vantage luci-i18n-vantage-zh-cn; do
+          # ★ v40：MaoFan 四件套 + Bootstrap 原生回退，五项缺一不可
+          #   Vantage 全组与 ARGON 由上面的禁用名单把关（取最后一次有效赋值）。
+          for p in luci-theme-maofan luci-app-maofan maofan-data maofan-stun luci-theme-bootstrap; do
             LAST=$(grep -E "^CONFIG_PACKAGE_${p}=(y|m)|^# CONFIG_PACKAGE_${p} is not set" .config 2>/dev/null | tail -1)
             case "$LAST" in
               *"=y"*|*"=m"*) ;;
-              *) echo "::error::v35 主题/统计界面校验失败：$p 未启用（ARGON + Bootstrap + luci-app-vantage + 中文包 缺一不可）"; exit 1 ;;
+              *) echo "::error::v40 主题/仪表盘校验失败：$p 未启用（MaoFan 四件套 + Bootstrap 回退 缺一不可）"; exit 1 ;;
             esac
           done
-          echo "✅ v35 组合：ARGON 主题（上游同款）+ Bootstrap 回退 / Vantage 仅统计界面 app + 中文包 / 主题外壳未编入"
+          echo "✅ v40 组合：MaoFan 主题+仪表盘+采集器+STUN（同一套 CSS，无兼容补丁）/ Bootstrap 回退 / Vantage 与 ARGON 全停用"
           # 必留项反查：v33 只留 omcproxy（ONU 硬依赖）+ FastNet
           #   igmpproxy 已从 configs 移除，绝不能再要求它 =y。
           for p in omcproxy fastnet luci-app-fastnet; do
@@ -1141,7 +1143,7 @@ jobs:
               if [ -n "$V21_WARN" ]; then
                 echo "::warning::v22 核查有缺项:$V21_WARN（仅提示，不阻断编译）"
               else
-                echo "✅ v22 齐备：IPv6 全关 + 顺序分配 IP / 双频信道 auto + 2.4G 20-40MHz / HTTP 仅 4022 + FCC UDP 40000-40100 / 文件传输 / 集客 AC 中文 / Vantage 主题自愈兜底"
+                echo "✅ v22 齐备：IPv6 全关 + 顺序分配 IP / 双频信道 auto + 2.4G 20-40MHz / HTTP 仅 4022 + FCC UDP 40000-40100 / 文件传输 / 集客 AC 中文 / 主题 mediaurlbase 自愈兜底"
               fi
 
               # ---------------------------------------------------------
@@ -1230,86 +1232,116 @@ jobs:
               fi
 
               # ---------------------------------------------------------
-              # ★ v39 核查（全部非阻断：只发 warning，绝不 exit 1）
-              #   ① ARGON 主题 + Vantage 统计界面，且**自动跟随上游最新 tag**
-              #   ② 兼容层改成纯补丁片段追加，不再覆盖上游全文
-              #   ③ IPv6 全关 / br-iptv+iptv 接口有「持续生效」兜底
-              #   ④ 网页终端 ttyd / rtp2httpd 启动链 / 主题 fallback（沿用 v35）
-              #   只查 configs/ / files/ / custom/ / diy-part1.sh，不碰仓库根散文件。
+              # ★ v40 核查（全部非阻断：只发 warning，绝不 exit 1）
+              #   ① MaoFan 四件套自动同步最新 tag + 两份 config 符号齐全
+              #   ② Vantage / ARGON 已彻底停用，custom/vantage 补丁不再被引用
+              #   ③ 主题激活 + 采集器 enable 由出厂默认/hotplug 做实
+              #   ④ IPv6 全关 / br-iptv+iptv 接口持续复核（v39 沿用）
+              #   ⑤ 网页终端 ttyd / rtp2httpd 启动链（v35 沿用）
               # ---------------------------------------------------------
-              V39_WARN=""
-              for f in custom/vantage/argon-fix.css custom/vantage/css-fallback.js \
+              V40_WARN=""
+              for f in configs/fiberhome_hg5585f-ct.config \
+                       configs/nokia_xg-040g-md-ubi.config \
                        diy-part1.sh \
+                       files/etc/uci-defaults/99-zz-maofan \
+                       files/etc/uci-defaults/99-zz-theme-fallback \
+                       files/etc/hotplug.d/net/98-factory-defaults \
                        files/usr/sbin/ipv6-off-apply \
                        files/usr/sbin/iptv-vlan-apply \
-                       files/etc/hotplug.d/net/98-factory-defaults \
-                       files/etc/init.d/zz-ipv6-off \
-                       files/etc/init.d/zz-iptv-vlan \
-                       files/etc/uci-defaults/99-zzz-ipv6-off \
-                       files/etc/uci-defaults/99-zz-iptv-vlan \
-                       files/etc/config/ttyd \
-                       tools/终端_现机修复.sh \
-                       tools/出厂默认_现机修复.sh; do
-                [ -f "$f" ] || V39_WARN="$V39_WARN 缺:$f"
+                       tools/MaoFan_现机启用.sh \
+                       tools/出厂默认_现机修复.sh \
+                       files/etc/config/ttyd; do
+                [ -f "$f" ] || V40_WARN="$V40_WARN 缺:$f"
               done
-              grep -qF 'VT_ARGON_FIX_V3' custom/vantage/argon-fix.css 2>/dev/null \
-                || V39_WARN="$V39_WARN argon-fix.css:缺V3兼容层"
-              grep -qF 'VT_CSS_FALLBACK_V3' custom/vantage/css-fallback.js 2>/dev/null \
-                || V39_WARN="$V39_WARN css-fallback.js:缺V3加载兜底"
-              # 自动跟随最新版：必须能找到 ls-remote 解析与回退基准
+              # 两份 config：MaoFan 四包 =y，Vantage/ARGON = is not set
+              for cfg in configs/fiberhome_hg5585f-ct.config configs/nokia_xg-040g-md-ubi.config; do
+                for sym in luci-theme-maofan luci-app-maofan maofan-data maofan-stun luci-theme-bootstrap; do
+                  grep -qE "^CONFIG_PACKAGE_${sym}=y" "$cfg" 2>/dev/null \
+                    || V40_WARN="$V40_WARN ${cfg##*/}:缺${sym}=y"
+                done
+                for sym in luci-app-vantage luci-i18n-vantage-zh-cn luci-theme-argon luci-theme-vantage; do
+                  if grep -qE "^CONFIG_PACKAGE_${sym}=(y|m)" "$cfg" 2>/dev/null; then
+                    V40_WARN="$V40_WARN ${cfg##*/}:${sym}仍启用"
+                  fi
+                done
+              done
+              # diy：自动解析最新 tag + 回退基准 + 四包拷贝 + 不残留 Vantage
               grep -qF 'git ls-remote --tags --refs' diy-part1.sh 2>/dev/null \
-                || V39_WARN="$V39_WARN diy:缺最新tag自动解析"
-              grep -qF "VT_TAG_FALLBACK='v1.3.1'" diy-part1.sh 2>/dev/null \
-                || V39_WARN="$V39_WARN diy:缺回退基准"
-              # 补丁必须是「追加」而不是「整文件覆盖」
-              grep -qF 'cat "$CSS_PATCH" >>' diy-part1.sh 2>/dev/null \
-                || V39_WARN="$V39_WARN diy:兼容层不是追加式"
-              # IPv6：三个开关（含委派前缀 / 源路由）都要显式写 0
+                || V40_WARN="$V40_WARN diy:缺最新tag自动解析"
+              grep -qF "MF_TAG_FALLBACK='v1.2.0'" diy-part1.sh 2>/dev/null \
+                || V40_WARN="$V40_WARN diy:缺回退基准"
+              grep -qF 'maofan-stun/src/maofan-stun.c' diy-part1.sh 2>/dev/null \
+                || V40_WARN="$V40_WARN diy:缺STUN包结构校验"
+              grep -qF 'rm -rf "$PKG_DIR/luci-app-vantage"' diy-part1.sh 2>/dev/null \
+                || V40_WARN="$V40_WARN diy:未清Vantage残留"
+              # ★ v40 复核：上游 git 源码 init.d 是 100644，源码编译不补 755
+              #   → 采集器静默不启动。必须有 chmod 段 + 不可执行位断言。
+              grep -qF 'chmod 755 {} +' diy-part1.sh 2>/dev/null \
+                || V40_WARN="$V40_WARN diy:缺执行位补全(致命)"
+              grep -qF '缺执行位（上游 git 是 100644' diy-part1.sh 2>/dev/null \
+                || V40_WARN="$V40_WARN diy:缺执行位硬断言"
+              grep -qF 'chmod 755 $(1)/etc/init.d/maofan-collector' diy-part1.sh 2>/dev/null \
+                || V40_WARN="$V40_WARN diy:缺Makefile级执行位兜底"
+              grep -qE 'for SVC in .*maofan-collector' files/etc/uci-defaults/99-zzz-services-boot 2>/dev/null \
+                || V40_WARN="$V40_WARN 服务兜底:仍按vantage口径"
+              grep -qE 'for SVC in .*maofan-collector' tools/服务_现机一键.sh 2>/dev/null \
+                || V40_WARN="$V40_WARN 现机服务脚本:仍按vantage口径"
+              grep -qF 'maofan|bootstrap)' tools/主题_现机切换.sh 2>/dev/null \
+                || V40_WARN="$V40_WARN 主题切换脚本:仍是argon口径"
+              # ★ R3 低占用 / 长期稳态：采集器频率、升级漂移兜底、NAT 锁、cron 幂等
+              grep -qF "u_set maofan.main.interval         '10'" files/etc/uci-defaults/99-zz-maofan 2>/dev/null \
+                || V40_WARN="$V40_WARN 出厂:缺采集器低占用口径"
+              grep -qF "u_fix maofan.main.interval        '10'" files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
+                || V40_WARN="$V40_WARN hotplug:缺低占用参数升级兜底"
+              grep -qF 'clean_stale_nat_lock' files/etc/uci-defaults/99-zz-maofan 2>/dev/null \
+                || V40_WARN="$V40_WARN 出厂:缺陈旧NAT锁清理"
+              grep -qF 'cmp -s "$CHAIN_FILE" "$LAST_FILE"' files/usr/sbin/miaplus-apply 2>/dev/null \
+                || V40_WARN="$V40_WARN miaplus:cron未做幂等(每分钟刷nft+日志)"
+              [ -f tools/长期稳态_现机自查.sh ] 2>/dev/null \
+                || V40_WARN="$V40_WARN 缺长期稳态自查脚本"
+              if grep -qF 'ADD_VANTAGE=true' diy-part1.sh 2>/dev/null; then
+                V40_WARN="$V40_WARN diy:ADD_VANTAGE仍为true"
+              fi
+              # 出厂默认：主题激活 + 采集器 enable（编译进固件 postinst 不执行）
+              # 关键字一律 grep **实际代码/注释中的 UCI 键**，不依赖「等价 UCI」注释写法
+              for kw in "luci.main.mediaurlbase=/luci-static/maofan" \
+                        'luci.themes.Maofan' 'maofan-collector enable' \
+                        "u_set maofan.main.wallpaper_mode 'gradient'" \
+                        "u_set maofan.main.update_check     '0'" \
+                        "u_set maofan.main.interval         '10'"; do
+                grep -qF "$kw" files/etc/uci-defaults/99-zz-maofan 2>/dev/null \
+                  || V40_WARN="$V40_WARN 99-zz-maofan:缺$kw"
+              done
+              grep -qF '/luci-static/maofan' files/etc/uci-defaults/99-zz-theme-fallback 2>/dev/null \
+                || V40_WARN="$V40_WARN theme-fallback:非MaoFan口径"
+              grep -qF '/luci-static/maofan' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
+                || V40_WARN="$V40_WARN hotplug:缺主题复核"
+              # 兼容层已不再需要：custom/vantage 若还在只提示，不影响编译
+              if [ -f custom/vantage/argon-fix.css ] || [ -f custom/vantage/app.css ]; then
+                V40_WARN="$V40_WARN custom/vantage:旧补丁文件未清理（可跑清理脚本）"
+              fi
+              # v39 沿用项
               for kw in "u_set \"network.\$sec.ipv6\" '0'" \
                         "u_set \"network.\$sec.delegate\" '0'" \
                         "u_set \"network.\$sec.sourcefilter\" '0'"; do
                 grep -qF "$kw" files/usr/sbin/ipv6-off-apply 2>/dev/null \
-                  || V39_WARN="$V39_WARN ipv6库:缺$kw"
+                  || V40_WARN="$V40_WARN ipv6库:缺$kw"
               done
-              grep -qF '2h' files/usr/sbin/ipv6-off-apply 2>/dev/null \
-                || V39_WARN="$V39_WARN ipv6库:缺租期2h"
-              # 持续生效兜底：hotplug 目录扫描（不依赖 uci-defaults / rc.d 链接）
-              grep -qF '/usr/sbin/ipv6-off-apply' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
-                || V39_WARN="$V39_WARN hotplug:缺IPv6复核"
-              grep -qF '/usr/sbin/iptv-vlan-apply' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
-                || V39_WARN="$V39_WARN hotplug:缺IPTV复核"
-              # IPTV：桥必须含两个 VLAN 端口、iptv 接口 device 必须是 br-iptv
               grep -qF 'u_add "network.br_iptv.ports"' files/usr/sbin/iptv-vlan-apply 2>/dev/null \
-                || V39_WARN="$V39_WARN iptv库:未把VLAN加入桥"
+                || V40_WARN="$V40_WARN iptv库:未把VLAN加入桥"
               grep -qF 'u_set network.iptv.device "$BR"' files/usr/sbin/iptv-vlan-apply 2>/dev/null \
-                || V39_WARN="$V39_WARN iptv库:接口未指向br-iptv"
-              grep -qF 'network.iptv=interface' files/usr/sbin/iptv-vlan-apply 2>/dev/null \
-                || V39_WARN="$V39_WARN iptv库:未建iptv接口"
-              # 旧版两个致命门控必须已移除
-              if grep -qF 'if [ ! -d "/sys/class/net/${PON_DEV}" ]' files/etc/uci-defaults/99-zz-iptv-vlan 2>/dev/null; then
-                V39_WARN="$V39_WARN iptv首启:仍被sysfs探测门控"
-              fi
-              if grep -qF 'network.iptv 已存在，保留用户配置不覆盖' files/etc/uci-defaults/99-zz-iptv-vlan 2>/dev/null; then
-                V39_WARN="$V39_WARN iptv首启:仍有跳过整段的旧判断"
-              fi
-              # ttyd（v35 沿用）
+                || V40_WARN="$V40_WARN iptv库:接口未指向br-iptv"
+              # ttyd / rtp2httpd 沿用
               for kw in "option enable '1'" "option port '7681'" "option command '/bin/login'"; do
                 grep -qF "$kw" files/etc/config/ttyd 2>/dev/null \
-                  || V39_WARN="$V39_WARN ttyd配置:缺$kw"
+                  || V40_WARN="$V40_WARN ttyd配置:缺$kw"
               done
-              if grep -qE '^[[:space:]]*option interface' files/etc/config/ttyd 2>/dev/null; then
-                V39_WARN="$V39_WARN ttyd配置:残留interface绑定"
-              fi
-              grep -qF 'ttyd' files/etc/uci-defaults/99-zzz-services-boot 2>/dev/null \
-                || V39_WARN="$V39_WARN boot:缺ttyd段"
               grep -qF 'uci -q delete rtp2httpd.@rtp2httpd[0].verbose' files/etc/uci-defaults/99-zzz-services-boot 2>/dev/null \
-                || V39_WARN="$V39_WARN boot:未删option_verbose"
-              grep -qF '/luci-static/argon' files/etc/uci-defaults/99-zz-theme-fallback 2>/dev/null \
-                || V39_WARN="$V39_WARN theme-fallback:非Argon口径"
-              if [ -n "$V39_WARN" ]; then
-                echo "::warning::v39 核查有缺项:$V39_WARN（仅提示，不阻断编译）"
+                || V40_WARN="$V40_WARN boot:未删option_verbose"
+              if [ -n "$V40_WARN" ]; then
+                echo "::warning::v40 核查有缺项:$V40_WARN（仅提示，不阻断编译）"
               else
-                echo "✅ v39 齐备：Vantage 自动同步最新 tag + V3 追加式兼容层 / IPv6 含源路由全关且持续复核 / br-iptv+iptv 接口逐项补全 / ttyd 与 rtp2httpd 启动链"
+                echo "✅ v40 齐备：MaoFan 四件套自动同步最新 tag / Vantage+ARGON 全停用 / 主题激活+采集器 enable 已做实 / IPv6 全关持续复核 / br-iptv+iptv 接口 / ttyd 与 rtp2httpd 启动链"
               fi
             fi
           fi

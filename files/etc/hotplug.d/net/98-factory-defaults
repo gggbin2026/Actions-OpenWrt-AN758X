@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-# 98-factory-defaults —— 出厂默认「持续生效」兜底  ·  v39 / 2026-12-06
+# 98-factory-defaults —— 出厂默认「持续生效」兜底  ·  v40 / 2026-12-11
 #
 # 为什么需要它（用户 2026-12-06 反馈 IPv6 没关 / br-iptv 没建的根因）：
 #   · uci-defaults 只在**首次开机**跑一次，执行完被 /etc/init.d/boot 删除；
@@ -36,10 +36,76 @@ echo "$now" > "$STAMP" 2>/dev/null || :
 [ -x /usr/sbin/ipv6-off-apply ]   && /usr/sbin/ipv6-off-apply   >/dev/null 2>&1 || :
 [ -x /usr/sbin/iptv-vlan-apply ]  && /usr/sbin/iptv-vlan-apply  >/dev/null 2>&1 || :
 
-# 顺手把两个开机服务 enable 一次（uci-defaults 没跑时这里补上）
-for svc in zz-ipv6-off zz-iptv-vlan; do
+# 顺手把三个开机服务 enable 一次（uci-defaults 没跑时这里补上）
+for svc in zz-ipv6-off zz-iptv-vlan maofan-collector; do
   [ -x "/etc/init.d/$svc" ] && /etc/init.d/$svc enable >/dev/null 2>&1 || :
 done
+
+# ---------------------------------------------------------------
+# ★ v40：MaoFan 主题复核（保留配置升级时 uci-defaults 不重跑，这里补）
+#   ① 主题目录存在但 luci.themes.Maofan 没注册 → 补注册
+#   ② mediaurlbase 指向已删除目录（/luci-static/vantage 或旧 argon）→
+#      按 MaoFan → Bootstrap 自愈；指向合法目录则**不覆盖用户手动选择**
+#   ③ 采集器没 enable → 补 enable（编译进固件时 postinst 不执行）
+# ---------------------------------------------------------------
+if [ -d /www/luci-static/maofan ]; then
+  if [ -z "$(uci -q get luci.themes.Maofan 2>/dev/null)" ]; then
+    uci -q set luci.themes.Maofan=/luci-static/maofan
+    uci -q commit luci
+    logger -t factory-defaults "补注册 luci.themes.Maofan" 2>/dev/null || :
+  fi
+  MEDIA="$(uci -q get luci.main.mediaurlbase 2>/dev/null)"
+  VALID=0
+  case "$MEDIA" in
+    /luci-static/*) [ -d "/www$MEDIA" ] && VALID=1 ;;
+  esac
+  if [ "$VALID" != 1 ]; then
+    for cand in /luci-static/maofan /luci-static/bootstrap; do
+      if [ -d "/www$cand" ]; then
+        uci -q set luci.main.mediaurlbase="$cand"
+        uci -q commit luci
+        logger -t factory-defaults "mediaurlbase 自愈为 $cand" 2>/dev/null || :
+        break
+      fi
+    done
+  fi
+  if [ -f /etc/init.d/maofan-collector ]; then
+    # 同 99-zz-maofan：上游 git 源码是 100644，源码编译不会自动补执行位
+    [ -x /etc/init.d/maofan-collector ] \
+      || chmod 755 /etc/init.d/maofan-collector 2>/dev/null || :
+    [ -x /etc/init.d/maofan-collector ] \
+      && /etc/init.d/maofan-collector enable >/dev/null 2>&1 || :
+  fi
+
+  # ★ R3：低占用参数复核（保留配置升级会把上游默认 3/15 盖回来，
+  #   uci-defaults 又不重跑 → 采集器悄悄变回 20 次/分。这里每次 net 事件兜住）
+  MF_CFG=0
+  u_fix() {
+    _cur="$(uci -q get "$1" 2>/dev/null || true)"
+    [ "$_cur" != "$2" ] || return 0
+    uci -q set "$1=$2" 2>/dev/null || return 0
+    MF_CFG=1
+  }
+  u_fix maofan.main.interval        '10'
+  u_fix maofan.main.history_minutes '5'
+  u_fix maofan.main.wallpaper_mode  'gradient'
+  u_fix maofan.main.update_check    '0'
+  if [ "$MF_CFG" = 1 ]; then
+    uci -q commit maofan 2>/dev/null || :
+    [ -x /etc/init.d/maofan-collector ] \
+      && /etc/init.d/maofan-collector restart >/dev/null 2>&1 || :
+    logger -t factory-defaults "已复核 MaoFan 低占用口径（interval=10 / history=5）并重启采集器" 2>/dev/null || :
+  fi
+
+  # ★ R3：陈旧 NAT 检测锁（进程被强杀时 trap 没跑，目录永久残留 →
+  #   之后点「NAT 检测」永远回 started:false。>120s 无进展才清）
+  if [ -d /tmp/maofan-nat.lock ]; then
+    _mt="$(stat -c %Y /tmp/maofan-nat.lock 2>/dev/null || echo 0)"
+    case "$_mt" in ''|*[!0-9]*) _mt=0 ;; esac
+    [ "$_mt" -gt 0 ] && [ $((now - _mt)) -gt 120 ] \
+      && rmdir /tmp/maofan-nat.lock 2>/dev/null || :
+  fi
+fi
 
 # 桥级 sysfs：桥自身 multicast_router=2（CPU 才收得到组播）
 for b in /sys/class/net/*/bridge; do
@@ -52,5 +118,5 @@ for b in /sys/class/net/*/bridge; do
   setw "$b/stp_state"                 0
 done
 
-logger -t factory-defaults "复核完成（net 事件 $INTERFACE/$ACTION）：IPv6 全关 / br-iptv+iptv 接口 / Querier / STP 关闭" 2>/dev/null || :
+logger -t factory-defaults "复核完成（net 事件 $INTERFACE/$ACTION）：MaoFan 主题 / 采集器(执行位+低占用参数+NAT锁) / IPv6 全关 / br-iptv+iptv 接口 / Querier / STP 关闭" 2>/dev/null || :
 exit 0

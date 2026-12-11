@@ -19,6 +19,14 @@
 #   每分钟重跑本脚本，按「当前星期 + 当前时刻」重建整条 chain。
 #   精度 1 分钟，与界面里的 HH:MM 一致。
 #
+# ★★ R3（2026-12-11）低占用改造：原来**无论规则有没有变化**，每分钟都
+#   无条件 nft -c（静态校验）+ nft -f（flush+重建整表）+ logger 写一条日志
+#   → 1440 次/天 fork nft、1440 条日志把 logd 环形缓冲刷满，把 maofan /
+#   homebox 真正有用的日志挤掉。这是「用久了日志查不到东西 + CPU 空转」
+#   的实锤来源。现在生成片段后先与上一分钟 cmp，相同就直接 exit 0：
+#   未启用上网时间控制时（enable=0）chain 恒为空 → 一天只跑 1 次；
+#   启用时也只有跨时间段（如 22:00 断网）那一分钟才真正重建 + 记日志。
+#
 # UCI 字段（与上游 CBI 对齐）：
 #   basic   : enable / strict / ipv6enable
 #   templates(匿名，多个) : enable / title  —— section 名即模板 ID
@@ -117,6 +125,14 @@ EN="$(u miaplus.@basic[0].enable)"
   echo '    }'
   echo '}'
 } > "$CHAIN_FILE"
+
+# ---- R3：内容未变则整轮跳过（不 nft / 不 logger）--------------------------
+#   /tmp 是 tmpfs，重启后 LAST 不存在 → 首次必跑，规则一定落地。
+#   校验失败或加载失败时都**不**更新 LAST，下一分钟会继续重试。
+LAST_FILE=/tmp/miaplus.last.nft
+if [ -f "$LAST_FILE" ] && cmp -s "$CHAIN_FILE" "$LAST_FILE"; then
+  exit 0
+fi
 log "${LOGMSG}"
 
 # ---- 原子加载（先静态校验，避免把整个 ruleset 搞挂）----------------------
@@ -124,5 +140,9 @@ if ! nft -c -f "$CHAIN_FILE" >/dev/null 2>&1; then
   log "nft 静态校验失败，不加载（保留上一次规则）"
   exit 0
 fi
-nft -f "$CHAIN_FILE" 2>/dev/null || log "nft 加载失败（保留上一次规则）"
+if nft -f "$CHAIN_FILE" 2>/dev/null; then
+  cp -f "$CHAIN_FILE" "$LAST_FILE" 2>/dev/null || :
+else
+  log "nft 加载失败（保留上一次规则）"
+fi
 exit 0

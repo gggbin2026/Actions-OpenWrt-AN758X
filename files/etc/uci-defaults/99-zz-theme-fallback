@@ -1,23 +1,23 @@
 #!/bin/sh
 # ============================================================================
-# 99-zz-theme-fallback —— v35 主题自愈（ARGON 主题口径）
+# 99-zz-theme-fallback —— v40 主题自愈（MaoFan 口径）
 #
-# 用户 2026-12-05：「vantage 主题不要了，还是用上游仓库那个 arpon 什么的主题，
-# 加这个 vantage 什么的那统计界面就行」→ 主题换回 ARGON（feed 自带，
-# CONFIG_PACKAGE_luci-theme-argon=y），统计界面单独装 luci-app-vantage app。
+# 历史：v25~v34 用 Vantage 主题，v35~v39 用 ARGON + 独立 Vantage 统计 APP。
+#   跨版本 sysupgrade 勾「保留配置」时，旧 /etc/config/luci 里
+#   luci.main.mediaurlbase 可能是 /luci-static/vantage（已删除的目录），
+#   而主题包的 uci-defaults 在 PKG_UPGRADE=1 时通常不改 mediaurlbase
+#   → LuCI 白屏 / 样式全丢（恩山帖「更新后台进不去」最可能的成因）。
 #
-# 跨版本 sysupgrade 勾「保留配置」时，旧 /etc/config/luci 里
-#   luci.main.mediaurlbase 可能是 /luci-static/vantage（v25~v34 的主题），
-# 而 v35 固件里这个目录已经不存在 → LuCI 白屏 / 样式全丢
-# （恩山帖「更新后台进不去」最可能的成因）。主题包的 uci-defaults 在
-# PKG_UPGRADE=1 时通常不改 mediaurlbase，所以这里补一道自愈。
+# ★ v40：默认主题换成 MaoFan（/luci-static/maofan），Vantage 与 ARGON 都
+#   不编入。激活动作在 99-zz-maofan（上游主题包明确「只注册不激活」），
+#   本脚本只做「失效兜底」，不覆盖管理员在「系统 → 语言与界面」里
+#   手动选的合法主题（例如切回 Bootstrap）。
 #
 # 本脚本 99-zz 开头，在主题包 30_ 之后执行：
-#   ① 遍历 luci.themes，删掉所有指向不存在目录的失效注册（通用，不硬编码主题名）
-#   ② mediaurlbase 指向的目录不存在时，按 ARGON → Bootstrap 顺序自愈
-#   ③ 不猜测、不强行补注册主题名 —— 主题包自带 uci-defaults 负责注册，
-#      这里只保证 mediaurlbase 指向一个真实存在的目录
-# 正常启动零改动、不覆盖管理员在「系统 → 语言与界面」里自选的主题。
+#   ① 遍历 luci.themes，删掉所有指向不存在目录的失效注册（通用，不硬编码）
+#   ② mediaurlbase 指向的目录不存在时，按 MaoFan → ARGON → Bootstrap 顺序自愈
+#   ③ 不猜测、不强行补注册主题名 —— 注册由主题包 / 99-zz-maofan 负责
+# 正常启动零改动。
 # ============================================================================
 set -u
 log() { logger -t theme-fallback "$1" 2>/dev/null || echo "$1"; }
@@ -25,7 +25,7 @@ log() { logger -t theme-fallback "$1" 2>/dev/null || echo "$1"; }
 CHANGED=0
 MEDIA="$(uci -q get luci.main.mediaurlbase 2>/dev/null)"
 
-# 1) 清掉所有指向已删除主题目录的注册项（Vantage 主题外壳已不编入）
+# 1) 清掉所有指向已删除主题目录的注册项（Vantage / ARGON 都可能已不编入）
 #    ★ 用重定向而非管道：管道里的 while 是子 shell，CHANGED / uci delete
 #      的状态回不到主 shell。这里必须让「正常启动零改动」成立。
 THEME_LIST="$(mktemp 2>/dev/null || echo /tmp/.theme-list.$$)"
@@ -49,7 +49,7 @@ while IFS= read -r line; do
 done < "$THEME_LIST"
 rm -f "$THEME_LIST"
 
-# 2) mediaurlbase 指向的目录必须真实存在，否则切到 ARGON → Bootstrap
+# 2) mediaurlbase 指向的目录必须真实存在，否则 MaoFan → ARGON → Bootstrap
 OK=0
 if [ -n "$MEDIA" ]; then
   case "$MEDIA" in
@@ -57,11 +57,11 @@ if [ -n "$MEDIA" ]; then
   esac
 fi
 if [ "$OK" != 1 ]; then
-  for cand in /luci-static/argon /luci-static/bootstrap; do
+  for cand in /luci-static/maofan /luci-static/argon /luci-static/bootstrap; do
     if [ -d "/www$cand" ]; then
       uci -q set luci.main.mediaurlbase="$cand"
       CHANGED=1
-      log "mediaurlbase 由 '${MEDIA:-<空>}' 自愈为 $cand（v35 ARGON 主题口径）"
+      log "mediaurlbase 由 '${MEDIA:-<空>}' 自愈为 $cand（v40 MaoFan 主题口径）"
       break
     fi
   done

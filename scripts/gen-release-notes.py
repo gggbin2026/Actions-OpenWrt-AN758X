@@ -185,12 +185,13 @@ rows = [
      '不改信道 / 频宽 / 国家码'),
     ('DNS', 'PassWall 独占（chinadns-ng 分流）；SmartDNS 已移除；'
      '系统仅 `dnsmasq` 发 DHCP + 缓存，不配上游'),
-    ('主题 / 语言', '**ARGON**（v35 换回上游同款，feed 自带）/ 简体中文；'
-     'Bootstrap 保留作 fallback；Vantage 主题外壳不编'),
-    ('统计界面', '**`luci-app-vantage` 自动同步上游最新稳定版**（v39 起每次编译解析 '
-     '最新 tag，当前基线 `v1.3.1`；v35~v38 锁的 `v1.1.1` 已落后 5 个正式版）。'
-     '只要统计结果及界面，与主题是两个独立包；`VT_ARGON_FIX_V3` / '
-     '`VT_CSS_FALLBACK_V3` 以纯补丁追加，上游全文不被覆盖，ARGON 下不遮挡/不裁切'),
+    ('主题 / 语言', '**MaoFan 猫点饭**（v40 换用，Apache-2.0，每次编译自动同步'
+     '最新 tag，当前基线 `v1.2.0`）/ 简体中文；Bootstrap 保留作最终 fallback；'
+     '**Vantage 与 ARGON 全停用**'),
+    ('首页仪表盘', '**`luci-app-maofan`**（MaoFan 自带，注册左侧第一个「主页」）：'
+     '主题外壳与仪表盘是同一项目、共用一套 CSS，**不存在 ARGON × Vantage 的'
+     '特异性冲突**，v35~v39 的兼容补丁已全部删除。配套 `maofan-data` 采集器'
+     '（开机 enable 已由出厂默认做实）与 `maofan-stun` NAT 探测一起编入'),
     ('网页终端', '**`ttyd` :7681 已修「无法连接」**：出厂 `enable=1` / `port=7681` / '
      '`command=/bin/login` / **不写 interface**（监听 0.0.0.0），'
      '`firewall.ttyd_lan` 只放行 LAN；开机 enable+restart'),
@@ -237,8 +238,8 @@ GROUPS = [
                             'luci-app-poweroffdevice', 'luci-app-owq-wol']),
     ('内网测速', ['luci-app-homebox']),
     ('USB 打印', ['luci-app-usb-printer', 'luci-app-p910nd']),
-    ('主题 / 包管理', ['luci-theme-argon', 'luci-theme-bootstrap']),
-    ('统计界面', ['luci-app-vantage', 'luci-i18n-vantage-zh-cn']),
+    ('主题 / 首页仪表盘', ['luci-theme-maofan', 'luci-app-maofan', 'maofan-data',
+                        'maofan-stun', 'luci-theme-bootstrap']),
 ]
 w('## 内置插件（由最终 .config 实读）\n\n')
 w('| 分类 | 编入的 LuCI 包 |\n|------|--------------------|\n')
