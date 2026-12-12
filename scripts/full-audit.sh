@@ -66,7 +66,7 @@ if [ -f 固件修复与配置总览.md ]; then
 fi
 MD=$(ls -1 *.md 2>/dev/null | wc -l)
 [ "$MD" -le 5 ] && ok "根目录文档 $MD 份（≤5 白名单）" || warn "根目录文档 $MD 份（应只留 5 份）"
-TXT=$(ls -1 7581-*-清单.txt 2>/dev/null | wc -l)
+TXT=$(ls -1 7581-*-清单.txt PonWrt_*_清单.txt 2>/dev/null | sort -u | wc -l)  # v49 兼容两种命名
 [ "$TXT" -le 1 ] && ok "交付清单 txt $TXT 个（只留最新一个）" || warn "交付清单 txt $TXT 个（应合并/覆盖成一个）"
 # 无用 config
 ORPH=0

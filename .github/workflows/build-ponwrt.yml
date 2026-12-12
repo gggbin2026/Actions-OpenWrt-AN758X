@@ -1374,7 +1374,7 @@ jobs:
                   || V40_WARN="$V40_WARN 编译必需文件缺失:$CORE(从全量包补回)"
               done
               # 仓库卫生：只 echo 一行中文提示，不产生 annotation 噪音
-              LEGACY=$(ls -1 7581-*-清单.txt 2>/dev/null | wc -l)
+              LEGACY=$(ls -1 7581-*-清单.txt PonWrt_*_清单.txt 2>/dev/null | sort -u | wc -l)
               if [ "$LEGACY" -gt 1 ] || [ -f files/etc/config/igmpproxy ] || [ -d custom/vantage ]; then
                 echo "ℹ 仓库有历史日志/说明残留，编译不受影响；上传后执行 sh scripts/tidy-repo.sh --apply 可一键整理"
               fi

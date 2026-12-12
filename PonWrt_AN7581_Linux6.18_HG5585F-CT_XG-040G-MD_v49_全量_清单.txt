@@ -1,0 +1,140 @@
+PonWrt_AN7581_Linux6.18_HG5585F-CT_XG-040G-MD_v49_全量 · 交付清单（v49；清空仓库后重传用）
+==============================================================================
+【版本与设备标识】
+  内核版本    : Linux 6.18（CONFIG_LINUX_6_18=y；上游 pbs05/ponwrt KERNEL_PATCHVER:=6.18）
+  SoC         : Airoha AN7581（PON）
+  设备名称    : fiberhome_hg5585f-ct（烽火 HG5585F-CT）
+                nokia_xg-040g-md-ubi（Nokia XG-040G-MD UBI）
+  版本号      : v49（2026-12-12）
+  包类型      : 全量包=完整仓库快照（清空仓库后整体上传）；增量包=相对线上 v48 的差异
+  文件数      : 105 个（含本清单）
+  未压缩合计  : 1207810 bytes（1179.5 KB / 1.15 MB，不含本清单）
+  压缩包大小  : 全量 467 KB / 增量 136 KB
+  本清单大小  : 见压缩包内清单文件
+══════════════════════════════════════════════════════════════════════════════
+  v49：上传核验通过 + 全仓复查，一次性修完 2 类残留问题
+══════════════════════════════════════════════════════════════════════════════
+【上传核验】线上 main 与 v48 目标态 105 文件逐字节一致（内容不同 0、缺失 0），
+v48 上传成功；线上仅多出 2 份历史清单（v45 / v47）。
+
+【本次查出的 2 类问题（一次性修完）】
+1) 清单命名升级后护栏没同步：v45 起清单改名为 PonWrt_..._vNN_全量_清单.txt，
+   但 tidy-repo.sh / check-config-hygiene.sh / full-audit.sh / workflow 卫生检查
+   4 处仍只认旧 7581-*-清单.txt → 线上堆了 3 份清单（约 29 KB），
+   护栏/审计/tidy 全部报「0 个」「仓库已干净」假全绿。已统一兼容两种命名，
+   并在《配置优化清单.md》加「命名升级要同步护栏」防复发规则。
+   上传后跑 sh scripts/tidy-repo.sh --apply 自动只留最新 1 份。
+2) 单机型下载页自相矛盾：gen-release-notes.py 用 len(cfgs)<2 判差异段，
+   cfgs 回退读仓库两份 config 时，单机型发布也列出两台差异表，
+   与「本次只编译 1 台机型」冲突。改按实际机型数 SINGLE 判定。
+
+固件逻辑面一字未动：ttyd lws5.1 兼容补丁（v47）、核查段 cwd（v48）、
+IPv6 全关 / br-iptv / rtp2httpd / MaoFan 低占用 / 双机一致 / 下载页 4 文件全在位。
+文档只更新摘要表/沿革表各一行，不新增章节或文档。
+
+  格式: 字节数 / KB | 相对路径
+------------------------------------------------------------------------------
+      594 B /     0.6 KB | .gitattributes
+   183463 B /   179.2 KB | .github/workflows/build-ponwrt.yml
+    12950 B /    12.6 KB | .github/workflows/cache-clean.yml
+     6996 B /     6.8 KB | .github/workflows/cache-keepalive.yml
+    18011 B /    17.6 KB | .github/workflows/test-private-repo.yml
+    27038 B /    26.4 KB | .github/workflows/warm-cache.yml
+      146 B /     0.1 KB | .gitignore
+    20743 B /    20.3 KB | README.md
+     1920 B /     1.9 KB | RELEASES.md
+    30880 B /    30.2 KB | configs/an7581.config
+    25863 B /    25.3 KB | configs/an7583.config
+    36620 B /    35.8 KB | configs/fiberhome_an4475-g2-wifi7.config
+    28388 B /    27.7 KB | configs/fiberhome_an4475-g2.config
+    43995 B /    43.0 KB | configs/fiberhome_hg5585f-ct.config
+    26795 B /    26.2 KB | configs/fiberhome_hg5585f-cu.config
+    30372 B /    29.7 KB | configs/h3c_hm2004-du.config
+    44369 B /    43.3 KB | configs/nokia_xg-040g-md-ubi.config
+    26681 B /    26.1 KB | configs/znxt_zn515xg-d.config
+     3515 B /     3.4 KB | custom/README.md
+      813 B /     0.8 KB | custom/gecoosac/gecoosac.lua
+     2485 B /     2.4 KB | custom/maofan/snapshot-speed.uc
+      270 B /     0.3 KB | custom/ttyd/100-run-libuv-loop-directly-for-lws-5.1.patch
+    99379 B /    97.0 KB | diy-part1.sh
+    10273 B /    10.0 KB | diy-part2.sh
+     1298 B /     1.3 KB | files/etc/config/ddns
+      224 B /     0.2 KB | files/etc/config/filetransfer
+       74 B /     0.1 KB | files/etc/config/homebox
+      135 B /     0.1 KB | files/etc/config/miaplus
+     4549 B /     4.4 KB | files/etc/config/rtp2httpd
+     3690 B /     3.6 KB | files/etc/config/ttyd
+    17034 B /    16.6 KB | files/etc/hotplug.d/net/98-factory-defaults
+     4870 B /     4.8 KB | files/etc/hotplug.d/net/99-bridge-multicast
+     3248 B /     3.2 KB | files/etc/init.d/homebox
+     1778 B /     1.7 KB | files/etc/init.d/miaplus
+      577 B /     0.6 KB | files/etc/init.d/zz-iptv-vlan
+     1150 B /     1.1 KB | files/etc/init.d/zz-ipv6-off
+      668 B /     0.7 KB | files/etc/miaplus.include
+     2279 B /     2.2 KB | files/etc/multicast-allow.nft
+     1667 B /     1.6 KB | files/etc/rogue-dhcp.nft
+     1269 B /     1.2 KB | files/etc/uci-defaults/94-mtwifi-backend-perm
+     2882 B /     2.8 KB | files/etc/uci-defaults/96-wifi-5g-cn
+      318 B /     0.3 KB | files/etc/uci-defaults/98-tempinfo-perm
+     9655 B /     9.4 KB | files/etc/uci-defaults/99-z-custom-defaults
+     4114 B /     4.0 KB | files/etc/uci-defaults/99-zz-ddns-only-oray
+     3543 B /     3.5 KB | files/etc/uci-defaults/99-zz-dhcp-snooping
+     2803 B /     2.7 KB | files/etc/uci-defaults/99-zz-dns-cleanup
+      758 B /     0.7 KB | files/etc/uci-defaults/99-zz-filetransfer
+     2004 B /     2.0 KB | files/etc/uci-defaults/99-zz-gecoosac
+     2690 B /     2.6 KB | files/etc/uci-defaults/99-zz-homebox
+     8584 B /     8.4 KB | files/etc/uci-defaults/99-zz-igmp-snooping
+     6827 B /     6.7 KB | files/etc/uci-defaults/99-zz-iptv-vlan
+     1983 B /     1.9 KB | files/etc/uci-defaults/99-zz-luci-lang
+     9048 B /     8.8 KB | files/etc/uci-defaults/99-zz-maofan
+     4325 B /     4.2 KB | files/etc/uci-defaults/99-zz-miaplus
+     5597 B /     5.5 KB | files/etc/uci-defaults/99-zz-passwall-dns
+     3117 B /     3.0 KB | files/etc/uci-defaults/99-zz-theme-fallback
+      669 B /     0.7 KB | files/etc/uci-defaults/99-zz-wifisync
+     1304 B /     1.3 KB | files/etc/uci-defaults/99-zzz-ipv6-off
+    14358 B /    14.0 KB | files/etc/uci-defaults/99-zzz-services-boot
+     1528 B /     1.5 KB | files/sbin/cpuusage
+     3676 B /     3.6 KB | files/sbin/tempinfo
+     5675 B /     5.5 KB | files/usr/lib/lua/luci/controller/admin/filetransfer.lua
+     5642 B /     5.5 KB | files/usr/lib/lua/luci/controller/admin/wifisync.lua
+     1347 B /     1.3 KB | files/usr/lib/lua/luci/controller/miaplus.lua
+     4107 B /     4.0 KB | files/usr/lib/lua/luci/view/filetransfer/index.htm
+     6217 B /     6.1 KB | files/usr/lib/lua/luci/view/wifisync/index.htm
+     6969 B /     6.8 KB | files/usr/sbin/iptv-vlan-apply
+     8488 B /     8.3 KB | files/usr/sbin/ipv6-off-apply
+     6373 B /     6.2 KB | files/usr/sbin/miaplus-apply
+     1725 B /     1.7 KB | scripts/cache-roll.jq
+    10896 B /    10.6 KB | scripts/check-config-hygiene.sh
+     2468 B /     2.4 KB | scripts/check-dts-refs.py
+    13287 B /    13.0 KB | scripts/check-upstream.sh
+     6059 B /     5.9 KB | scripts/defconfig.sh
+     8242 B /     8.0 KB | scripts/diy-part2-crypto.sh
+    16985 B /    16.6 KB | scripts/full-audit.sh
+    17873 B /    17.5 KB | scripts/gen-release-notes.py
+     1677 B /     1.6 KB | scripts/git_askpass.sh
+     2682 B /     2.6 KB | scripts/patch-cargo-offline.sh
+     2451 B /     2.4 KB | scripts/patch-luci-cpuusage.sh
+     6797 B /     6.6 KB | scripts/prepare-build-host.sh
+    15350 B /    15.0 KB | scripts/prepare-rust.sh
+    23930 B /    23.4 KB | scripts/pwrt-cache.sh
+      810 B /     0.8 KB | scripts/rust-prebuilt.mk
+     6943 B /     6.8 KB | scripts/tidy-repo.sh
+     2045 B /     2.0 KB | tools/DNS_现机清理.sh
+     2447 B /     2.4 KB | tools/FCC_现机修复.sh
+     3390 B /     3.3 KB | tools/Homebox_现机救急.sh
+     8804 B /     8.6 KB | tools/IPTV_只读核查.sh
+    13728 B /    13.4 KB | tools/IPTV_现机配置.sh
+     9999 B /     9.8 KB | tools/IPv6_现机关闭.sh
+     4264 B /     4.2 KB | tools/MaoFan_现机启用.sh
+     4001 B /     3.9 KB | tools/STP_现机关闭.sh
+     2634 B /     2.6 KB | tools/主题_现机切换.sh
+     9069 B /     8.9 KB | tools/出厂默认_现机修复.sh
+    16120 B /    15.7 KB | tools/服务_现机一键.sh
+    11885 B /    11.6 KB | tools/服务状态_现机一键.sh
+     6943 B /     6.8 KB | tools/组播_现机一键.sh
+    11027 B /    10.8 KB | tools/终端_现机修复.sh
+     5839 B /     5.7 KB | tools/长期稳态_现机自查.sh
+     1277 B /     1.2 KB | tools/集客AC_现机启用.sh
+    61979 B /    60.5 KB | 固件修复与配置总览.md
+    15422 B /    15.1 KB | 配置优化清单.md
+    17092 B /    16.7 KB | 配置清单.md

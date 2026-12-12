@@ -68,7 +68,10 @@ for f in $OLD_MD $OLD_SH $OLD_CLEAN $OLD_VANTAGE $ORPHAN_CFG $OLD_CFG; do add "$
 
 # ---- 历史交付清单：只留文件名排序后的最后一个 ---------------------------
 LATEST=''
-for f in $(ls -1 7581-*-清单.txt 2>/dev/null | sort); do
+# ★ v49：清单命名自 v45 起升级为 PonWrt_..._vNN_全量_清单.txt，
+#   旧 glob 只认 7581-*-清单.txt → 线上堆了 3 份清单却报「仓库已干净」。
+#   两种命名一并纳入；sort -u 去重，按文件名排序取最后一个（vNN 越大越新）。
+for f in $(ls -1 7581-*-清单.txt PonWrt_*_清单.txt 2>/dev/null | sort -u); do
   [ -n "$LATEST" ] && add "$LATEST"
   LATEST="$f"
 done
@@ -76,7 +79,7 @@ done
 N=0
 [ -n "$LIST" ] && N=$(printf '%s\n' "$LIST" | sed '/^$/d' | wc -l)
 
-echo '======== 仓库整理核查（tidy-repo.sh · v45）========'
+echo '======== 仓库整理核查（tidy-repo.sh · v49）========'
 echo "  模式        : $MODE"
 echo "  保留文档    : $KEEP_MD"
 echo "  治理规范    : 配置优化清单.md（每次交付按它验收；护栏 scripts/check-config-hygiene.sh）"

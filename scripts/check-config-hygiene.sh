@@ -61,7 +61,8 @@ for f in $KEEP; do
 done
 
 # ---- 3) 交付清单 txt 只留最新 1 个 --------------------------------------
-CNT=$(ls -1 7581-*-清单.txt 2>/dev/null | wc -l)
+# ★ v49：两种清单命名都算（旧 7581-NN / 新 PonWrt_..._vNN）
+CNT=$(ls -1 7581-*-清单.txt PonWrt_*_清单.txt 2>/dev/null | sort -u | wc -l)
 if [ "$CNT" -le 1 ]; then
   ok "交付清单 txt：$CNT 个（≤1，符合）"
 else
