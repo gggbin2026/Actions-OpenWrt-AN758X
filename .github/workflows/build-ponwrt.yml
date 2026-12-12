@@ -1363,6 +1363,8 @@ jobs:
               # ★ v42：ttyd 网页终端持续复核（与 rtp2httpd 同构，不是防火墙问题）
               grep -qF 'ttyd.@ttyd[0].interface' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
                 || V40_WARN="$V40_WARN hotplug:缺ttyd启动链持续兜底"
+              grep -qF 'port_listening()' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
+                || V40_WARN="$V40_WARN hotplug:缺v46按端口判定"
               grep -qF 'FW_CH=1' files/etc/uci-defaults/99-zzz-services-boot 2>/dev/null \
                 || V40_WARN="$V40_WARN 出厂:缺ttyd_lan逐项补全+fw4重载"
               grep -qF '是不是防火墙' tools/终端_现机修复.sh 2>/dev/null \
@@ -1408,6 +1410,12 @@ jobs:
               done
               grep -qF 'uci -q delete rtp2httpd.@rtp2httpd[0].verbose' files/etc/uci-defaults/99-zzz-services-boot 2>/dev/null \
                 || V40_WARN="$V40_WARN boot:未删option_verbose"
+              # ★ v47：ttyd 与 libwebsockets 5.1.0 兼容补丁（openwrt/packages#31418）
+              #   这是编译期修复，UCI/防火墙/重启脚本都替代不了；缺了终端必然起不来。
+              grep -qF 'uv_run(server->loop, UV_RUN_DEFAULT)' custom/ttyd/100-run-libuv-loop-directly-for-lws-5.1.patch 2>/dev/null \
+                || V40_WARN="$V40_WARN ttyd:缺lws5.1兼容补丁"
+              grep -qF 'TTYD_PATCH="$CUSTOM_DIR/ttyd/' diy-part1.sh 2>/dev/null \
+                || V40_WARN="$V40_WARN diy:缺ttyd补丁注入段"
               if [ -n "$V40_WARN" ]; then
                 echo "::warning::v40 核查有缺项:$V40_WARN（仅提示，不阻断编译）"
               else

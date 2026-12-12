@@ -29,6 +29,7 @@ uci show ttyd 2>/dev/null || echo "  ❌ 无 /etc/config/ttyd（包没装或配�
 echo "--- 包 / 服务 ---"
 echo "  /usr/bin/ttyd   : $([ -x /usr/bin/ttyd ] && echo 在位 || echo ❌缺失)"
 echo "  /etc/init.d/ttyd: $([ -x /etc/init.d/ttyd ] && echo 在位 || echo ❌缺失)"
+echo "  /etc/rc.d/S*ttyd: $(ls /etc/rc.d/S*ttyd 2>/dev/null || echo '❌ 无开机链接（保留配置升级丢了 rc.d，v46 hotplug 会补）')"
 echo "  procd 实例      : $(/etc/init.d/ttyd status 2>/dev/null || echo 'status 不可用')"
 echo "  进程            : $(ps w 2>/dev/null | grep '[t]tyd' | head -3 || echo 无)"
 echo "--- 7681 监听（7681=0x1E01，现机没装 ss 也能查）---"
@@ -60,6 +61,20 @@ fi
 echo "  → 结论：firewall.ttyd_lan 是 **ACCEPT 放行**，全仓没有任何"
 echo "    REJECT/DROP 碰 7681；再加放行规则治不了「无法连接」。"
 echo "    真正要对的是 interface 绑定 + uci-defaults 只跑一次。"
+echo
+echo "--- ★ v47：配置全对、rc.d 在位、但仍无监听？（上游二进制 bug）---"
+echo "  若 ubus call service list '{\"name\":\"ttyd\"}' 显示 running:false /"
+echo "  incarnation 很大 / exit_code:0，且 logread 里是"
+echo "    'Listening on port: 7681' 紧跟 'lws_context_destroy: initiated'，"
+echo "  那是 openwrt/packages#31418：ttyd 1.7.7 + libwebsockets 5.1.0 不兼容"
+echo "  （lws 5.1 在 foreign libuv loop 上把 lws_service 改成只跑一轮）。"
+echo "  ★ UCI / 防火墙 / interface / IPv6 / 重启脚本都治不了，必须编译期打补丁。"
+echo "  权宜之计（不重编，但引入未随固件验证的二进制，正式修复仍靠重编）："
+echo "    wget -O /usr/sbin/ttyd-static https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.aarch64"
+echo "    chmod 755 /usr/sbin/ttyd-static"
+echo "    uci set ttyd.@ttyd[0].command='/bin/login'   # 不变"
+echo "    sed -i 's|\$PROG|/usr/sbin/ttyd-static|' /etc/init.d/ttyd # 或直接改 procd command"
+echo "    /etc/init.d/ttyd restart"
 echo "--- uhttpd 是否开了 HTTPS（mixed content 会拦 iframe）---"
 echo "  listen_http  = $(uci -q get uhttpd.main.listen_http 2>/dev/null || echo '(默认)')"
 echo "  listen_https = $(uci -q get uhttpd.main.listen_https 2>/dev/null || echo '(未设=未开)')"
@@ -130,7 +145,14 @@ echo
 
 echo "==================== 5) 验证 ===================="
 printf '  7681 监听 : '
-if grep -qiE ':1E01 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then echo "✅ 有"; else echo "❌ 无（看 logread -e ttyd）"; fi
+if grep -qiE ':1E01 .* 0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
+  echo "✅ 有（LISTEN）"
+else
+  echo "❌ 无 —— 配置全对却没监听时是 procd 实例没起，不是防火墙/interface"
+  echo "     →  ubus call service list '{\"name\":\"ttyd\"}'   看 respawn 是否反复"
+  echo "     →  logread | grep -iE 'ttyd|procd' | tail -20        看启动即崩的真报错"
+  echo "     →  /etc/init.d/ttyd restart 再查一次；v46 起 hotplug 按端口自动补"
+fi
 echo "  进程      : $(ps w 2>/dev/null | grep '[t]tyd' | head -2 || echo 无)"
 echo "  命令行    : ubus call service list '{\"name\":\"ttyd\"}' 2>/dev/null | grep -A12 ttyd | head -18"
 echo "  手工直连  : 浏览器开 http://<路由器地址>:7681  ← 能出终端说明服务本身没问题"

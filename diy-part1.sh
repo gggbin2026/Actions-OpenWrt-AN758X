@@ -1284,6 +1284,51 @@ if [ "$ADD_TTYD" = "true" ]; then
   echo "✅ ttyd / luci-app-ttyd 走官方 feeds，只写 config（无 clone）"
 fi
 
+# --- ttyd 编译期补丁：libwebsockets 5.1.0 兼容性（v47，★ 必须编译期修）------
+# 上游 bug：openwrt/packages#31418「ttyd: exits right after start with
+#   libwebsockets 5.1.0」（2026-11-23）；上游 ttyd 侧 tsl0922/ttyd#1589，
+#   FreeBSD ports dbd34951bdc1 已用同一补丁"unbreak at the run-time"。
+#
+#   症状与本机逐字一致：ttyd 1.7.7-r1 + libwebsockets-full 5.1.0-r1，
+#   日志 "Listening on port: 7681" 紧接着 "lws_context_destroy: initiated"，
+#   进程 exit 0；procd 按 respawn 3600/5/5 反复拉起（ubus 里 incarnation
+#   到几十），判定 crashed 后 running:false，7681 无监听 → LuCI iframe
+#   "172.100.10.254 拒绝了我们的连接请求"。
+#   根因：lws 5.1 把 foreign libuv loop 上的 lws_service() 改成只跑
+#   UV_RUN_ONCE 一轮就返回，而 ttyd 拥有这个 loop，等于服务循环立即结束。
+#   UCI / 防火墙 / interface 绑定 / IPv6 / 重启脚本全都治不了它。
+#
+# 修法（社区在 #31418 里明确给 OpenWrt 的形式）：往
+#   feeds/packages/utils/ttyd/patches/ 放一个 patch，make prepare 时由
+#   OpenWrt 自动 -p1 应用，把 lws_service(context, 0) 换成
+#   uv_run(server->loop, UV_RUN_DEFAULT)。server->loop 在 1.7.7 源码里
+#   确实存在（src/server.c:579 foreign_loops[0] = server->loop）。
+#
+# 幂等/让位：上游若已合入同内容补丁（patches/ 里出现 UV_RUN_DEFAULT）
+#   就跳过，不重复应用；版本不再是 1.7.7 也跳过，只发 warning。
+# ------------------------------------------------------------------------
+TTYD_FEED="feeds/packages/utils/ttyd"
+TTYD_PATCH="$CUSTOM_DIR/ttyd/100-run-libuv-loop-directly-for-lws-5.1.patch"
+if [ "$ADD_TTYD" = "true" ]; then
+  if [ ! -f "$TTYD_PATCH" ] || ! grep -qF 'uv_run(server->loop, UV_RUN_DEFAULT)' "$TTYD_PATCH"; then
+    echo "::error::缺 ttyd/libwebsockets 5.1 兼容补丁 $TTYD_PATCH（网页终端会一直连接被拒）"
+    exit 1
+  fi
+  if [ -d "$TTYD_FEED" ]; then
+    if grep -rqF 'UV_RUN_DEFAULT' "$TTYD_FEED/patches" 2>/dev/null; then
+      echo "✅ ttyd：上游 feeds 已自带 lws 5.1 兼容补丁，跳过注入（避免重复应用）"
+    elif grep -qE 'PKG_VERSION.*1\.7\.7' "$TTYD_FEED/Makefile" 2>/dev/null; then
+      mkdir -p "$TTYD_FEED/patches"
+      cp "$TTYD_PATCH" "$TTYD_FEED/patches/100-run-libuv-loop-directly-for-lws-5.1.patch"
+      echo "✅ ttyd 1.7.7：已注入 lws 5.1.0 兼容补丁（uv_run 直跑 foreign libuv loop）"
+    else
+      echo "::warning::feeds 的 ttyd 版本已不是 1.7.7，跳过兼容补丁，请重新核对 libwebsockets 版本"
+    fi
+  else
+    echo "::warning::未找到 $TTYD_FEED，ttyd 兼容补丁未注入（网页终端可能起不来）"
+  fi
+fi
+
 # --- 上网时间控制：luci-app-accesscontrol-plus -----------------------------
 # ⚠ 关于你点名的 `luci-app-accesscontrol`（无连字符）：
 #   那是 2016 年 fw3/iptables 时代的老包（Makefile: PKG_VERSION:=1 /

@@ -88,11 +88,12 @@ for f in .github/workflows/build-ponwrt.yml diy-part1.sh diy-part2.sh \
          configs/fiberhome_hg5585f-ct.config configs/nokia_xg-040g-md-ubi.config \
          scripts/tidy-repo.sh scripts/check-config-hygiene.sh scripts/full-audit.sh \
          scripts/gen-release-notes.py scripts/check-upstream.sh \
-         custom/maofan/snapshot-speed.uc files/etc/config/ttyd \
+         custom/maofan/snapshot-speed.uc custom/ttyd/100-run-libuv-loop-directly-for-lws-5.1.patch \
+         files/etc/config/ttyd \
          files/etc/hotplug.d/net/98-factory-defaults tools/终端_现机修复.sh; do
   [ -f "$f" ] || { warn "编译必需文件缺失: $f（从全量包补回）"; CORE=$((CORE + 1)); }
 done
-[ "$CORE" = 0 ] && ok '19 个编译/发布必需路径全部在位' || warn "$CORE 个必需路径缺失"
+[ "$CORE" = 0 ] && ok '20 个编译/发布必需路径全部在位' || warn "$CORE 个必需路径缺失"
 
 # YAML 粗检（不依赖 PyYAML）：缩进/制表符/重复顶层键
 YERR=0

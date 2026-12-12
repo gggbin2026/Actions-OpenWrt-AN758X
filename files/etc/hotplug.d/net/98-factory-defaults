@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-# 98-factory-defaults —— 出厂默认「持续生效」兜底  ·  v43 / 2026-12-12（v40 建 / v41 rtp2httpd / v42 ttyd / v43 日志收敛）
+# 98-factory-defaults —— 出厂默认「持续生效」兜底  ·  v46 / 2026-12-12（v40 建 / v41 rtp2httpd / v42 ttyd / v43 日志收敛 / v46 按端口判定）
 #
 # 为什么需要它（用户 2026-12-06 反馈 IPv6 没关 / br-iptv 没建的根因）：
 #   · uci-defaults 只在**首次开机**跑一次，执行完被 /etc/init.d/boot 删除；
@@ -53,12 +53,32 @@ if [ -f "$STAMP" ]; then
 fi
 echo "$now" > "$STAMP" 2>/dev/null || :
 
+# ---------------------------------------------------------------
+# ★ v46：按「端口是否 LISTEN」判定服务在不在，不再用进程名 grep
+#   用户现机实测：uci show ttyd 完全正确（enable=1 / port=7681 /
+#   command=/bin/login / 无 interface），但 /proc/net/tcp* 里 :1E01 没有
+#   监听 → procd 实例没起。旧代码用 `ps w | grep -q '[t]tyd'` 判断：
+#     · 进程名命中 ≠ 端口真的在听（崩了 / respawn 循环 / 绑错地址）
+#     · 反过来 grep 误命中会跳过补救
+#     · 配合 5 秒节流（开机只跑一次）+ start 结果被 || : 吞掉，
+#       那一次失败就永久失败，正好解释「配置全对却连不上」。
+#   /proc/net/tcp* 第 4 列 st=0A 即 LISTEN，不依赖 ss / netstat（现机没装）。
+#   十六进制端口用 printf '%04X'：7681=1E01、4022=0FB6。
+# ---------------------------------------------------------------
+port_listening() {
+  _hex="$(printf '%04X' "$1" 2>/dev/null || echo '')"
+  [ -n "$_hex" ] || return 1
+  grep -qiE ":${_hex} [0-9A-F]+:[0-9A-F]+ 0A" /proc/net/tcp /proc/net/tcp6 2>/dev/null
+}
+
 # v43：QUIET=1 让两个库只静默「复核通过」常态日志，「已写入」仍照常记录
 [ -x /usr/sbin/ipv6-off-apply ]   && IPV6_OFF_QUIET=1  /usr/sbin/ipv6-off-apply   >/dev/null 2>&1 || :
 [ -x /usr/sbin/iptv-vlan-apply ]  && IPTV_VLAN_QUIET=1 /usr/sbin/iptv-vlan-apply  >/dev/null 2>&1 || :
 
 # 顺手把三个开机服务 enable 一次（uci-defaults 没跑时这里补上）
-for svc in zz-ipv6-off zz-iptv-vlan maofan-collector; do
+# ★ v46：ttyd / rtp2httpd 一并补（旧循环只有 3 个开机服务，
+#   rc.d 链接在「保留配置」升级中丢失时，只能靠下面的端口判定分支补救）
+for svc in zz-ipv6-off zz-iptv-vlan maofan-collector ttyd rtp2httpd; do
   [ -x "/etc/init.d/$svc" ] && /etc/init.d/$svc enable >/dev/null 2>&1 || :
 done
 
@@ -182,11 +202,16 @@ if [ -f /etc/config/rtp2httpd ] && [ -x /etc/init.d/rtp2httpd ]; then
     /etc/init.d/rtp2httpd enable  >/dev/null 2>&1 || :
     /etc/init.d/rtp2httpd restart >/dev/null 2>&1 || :
     f_log "rtp2httpd 配置已修复并重启（disabled=0 / listen 仅 4022 / 删 verbose+port / FCC 池在位）"
-  elif ! ps w 2>/dev/null | grep -q '[r]tp2httpd' ; then
-    # 配置没问题但进程没起（procd 实例丢失 / 曾被 stop）：补一次 start
-    /etc/init.d/rtp2httpd enable >/dev/null 2>&1 || :
-    /etc/init.d/rtp2httpd start  >/dev/null 2>&1 || :
-    f_log "rtp2httpd 进程缺失，已补 start（:4022）"
+  elif ! port_listening 4022 ; then
+    # ★ v46：按端口判定；restart 而非 start（清掉可能僵死的实例），并复核结果
+    /etc/init.d/rtp2httpd enable  >/dev/null 2>&1 || :
+    /etc/init.d/rtp2httpd restart >/dev/null 2>&1 || :
+    sleep 1
+    if port_listening 4022 ; then
+      f_log "rtp2httpd :4022 未监听，已 enable + restart 恢复"
+    else
+      f_log "rtp2httpd :4022 仍无监听（查 logread -e rtp2httpd 与 ubus call service list）"
+    fi
   fi
 fi
 
@@ -280,11 +305,16 @@ if [ -f /etc/config/ttyd ] && [ -x /etc/init.d/ttyd ]; then
     /etc/init.d/ttyd enable  >/dev/null 2>&1 || :
     /etc/init.d/ttyd restart >/dev/null 2>&1 || :
     f_log "ttyd 配置已修复并重启（无 interface 绑定 → 0.0.0.0:7681）"
-  elif ! ps w 2>/dev/null | grep -q '[t]tyd' ; then
-    # 配置没问题但进程没起（procd 实例丢失 / 曾被 stop）：补一次 start
-    /etc/init.d/ttyd enable >/dev/null 2>&1 || :
-    /etc/init.d/ttyd start  >/dev/null 2>&1 || :
-    f_log "ttyd 进程缺失，已补 start（:7681）"
+  elif ! port_listening 7681 ; then
+    # ★ v46：配置全对但 :7681 没监听 → 补 enable + restart，并复核端口
+    /etc/init.d/ttyd enable  >/dev/null 2>&1 || :
+    /etc/init.d/ttyd restart >/dev/null 2>&1 || :
+    sleep 1
+    if port_listening 7681 ; then
+      f_log "ttyd :7681 未监听，已 enable + restart 恢复"
+    else
+      f_log "ttyd :7681 仍无监听（查 logread -e ttyd / ubus call service list ttyd）"
+    fi
   fi
 fi
 

@@ -39,11 +39,11 @@ for f in .github/workflows/build-ponwrt.yml \
          scripts/check-config-hygiene.sh scripts/gen-release-notes.py \
          files/etc/uci-defaults/99-zz-maofan \
          tools/终端_现机修复.sh tools/长期稳态_现机自查.sh \
-         custom/maofan/snapshot-speed.uc \
+         custom/maofan/snapshot-speed.uc custom/ttyd/100-run-libuv-loop-directly-for-lws-5.1.patch \
          RELEASES.md README.md 配置清单.md 固件修复与配置总览.md 配置优化清单.md; do
   [ -e "$f" ] || { warn "编译/发布必需文件缺失: $f（从全量包补回，不要用增量包）"; MISS=$((MISS + 1)); }
 done
-[ "$MISS" = 0 ] && ok '编译完整性红线：20 个必需路径全部在位'
+[ "$MISS" = 0 ] && ok '编译完整性红线：21 个必需路径全部在位'
 
 # ---- 2) 根目录文档白名单（清单第 1 节）----------------------------------
 KEEP='README.md RELEASES.md 固件修复与配置总览.md 配置清单.md 配置优化清单.md'
