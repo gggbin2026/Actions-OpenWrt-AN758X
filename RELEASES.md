@@ -6,8 +6,8 @@
 
 | 编译时间（Asia/Shanghai） | 适用光猫 | profile | Release | 源码提交 | 备注 |
 |---|---|---|---|---|---|
-| 20261202-143650 | 烽火 HG5585F-CT / Nokia XG-040G-MD | `both` | [`fw-bundle-20261202-143650-r46808321891a1`](https://github.com/gggbin2026/Actions-OpenWrt-AN758X/releases/tag/fw-bundle-20261202-143650-r46808321891a1) | `f6977f2` | 一个下载页 · 每机型 2 个裸 .itb · 保留最近 5 次 |
 | 20261205-145717 | 烽火 HG5585F-CT / Nokia XG-040G-MD | `both` | [`fw-bundle-20261205-145717-r47477062541a1`](https://github.com/gggbin2026/Actions-OpenWrt-AN758X/releases/tag/fw-bundle-20261205-145717-r47477062541a1) | `f6977f2` | 一个下载页 · 每机型 2 个裸 .itb · 保留最近 5 次 |
 | 20261206-160738 | 烽火 HG5585F-CT / Nokia XG-040G-MD | `both` | [`fw-bundle-20261206-160738-r47615683637a1`](https://github.com/gggbin2026/Actions-OpenWrt-AN758X/releases/tag/fw-bundle-20261206-160738-r47615683637a1) | `f6977f2` | 一个下载页 · 每机型 2 个裸 .itb · 保留最近 5 次 |
 | 20261207-010011 | 烽火 HG5585F-CT / Nokia XG-040G-MD | `both` | [`fw-bundle-20261207-010011-r47658814126a1`](https://github.com/gggbin2026/Actions-OpenWrt-AN758X/releases/tag/fw-bundle-20261207-010011-r47658814126a1) | `f6977f2` | 一个下载页 · 每机型 2 个裸 .itb · 保留最近 5 次 |
 | 20261211-152346 | 烽火 HG5585F-CT / Nokia XG-040G-MD | `both` | [`fw-bundle-20261211-152346-r48725022617a1`](https://github.com/gggbin2026/Actions-OpenWrt-AN758X/releases/tag/fw-bundle-20261211-152346-r48725022617a1) | `f6977f2` | 一个下载页 · 每机型 2 个裸 .itb · 保留最近 5 次 |
+| 20261212-134403 | 烽火 HG5585F-CT / Nokia XG-040G-MD | `both` | [`fw-bundle-20261212-134403-r48918556794a1`](https://github.com/gggbin2026/Actions-OpenWrt-AN758X/releases/tag/fw-bundle-20261212-134403-r48918556794a1) | `f6977f2` | 一个下载页 · 每机型 2 个裸 .itb · 保留最近 5 次 |
