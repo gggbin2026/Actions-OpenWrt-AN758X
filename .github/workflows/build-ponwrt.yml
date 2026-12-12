@@ -1106,6 +1106,19 @@ jobs:
               #   IPv6 全关 / 顺序分配 IP / 双频无线 / rtp2httpd 唯一 4022 /
               #   文件传输插件 / 集客 AC 中文 / 主题自愈兜底。
               # ---------------------------------------------------------
+              # ---------------------------------------------------------
+              # ★ v48：核查段必须在「仓库根」执行（日志噪音根治）
+              #   本 run 块开头是 `cd "$BUILD_ROOT/openwrt"`，而下面 v21~v40 各核查段
+              #   用的是 configs/ · diy-part1.sh · tools/ · custom/ · scripts/ · *.md
+              #   等**仓库相对路径**；源码根只有 files/ 被 cp -a 拷进来，其余全不存在。
+              #   实测后果：每次编译刷 3 条假 warning（v33 / v34 / v40），其中 v40 那条
+              #   1515 字符，还谎称「缺 diy-part1.sh 从全量包补回」「缺 lws5.1 兼容补丁」；
+              #   `scripts/full-audit.sh` / `check-config-hygiene.sh` 也因 `[ -x ]` 为假
+              #   而从没在编译里真正跑过。护栏在仓库根单跑全绿，所以这个错配一直没暴露。
+              #   这里切到仓库根；核查段结束后（所有 fi 之外）无条件切回源码根，
+              #   不影响后续 `files/etc/uci-defaults/...` 等依赖源码根的逻辑。
+              # ---------------------------------------------------------
+              cd "$GITHUB_WORKSPACE" || exit 1
               V21_WARN=""
               D=files/etc/uci-defaults/99-z-custom-defaults
               for kw in "dhcp_default_duid" "ula_prefix" "ip6assign" "delegate" "sequential_ip" "filter_aaaa"; do
@@ -1213,13 +1226,18 @@ jobs:
                        tools/IPTV_只读核查.sh tools/IPTV_现机配置.sh; do
                 [ -f "$f" ] || V34_WARN="$V34_WARN 缺:$f"
               done
-              if [ -f files/etc/uci-defaults/99-zz-iptv-vlan ]; then
-                for kw in '8021q' '2208' '3801' 'br-iptv' 'multicast_querier' \
-                          'query_interval' 'multicast_router' 'upstream_interface'; do
-                  grep -qF "$kw" files/etc/uci-defaults/99-zz-iptv-vlan 2>/dev/null \
-                    || V34_WARN="$V34_WARN uci-defaults:缺$kw"
+              # ★ v48：v39 起双 VLAN/桥/接口逻辑搬到共用库 iptv-vlan-apply，
+              #   uci-defaults 只剩调用。旧版只查 uci-defaults，`8021q` 等字面量
+              #   必然不存在 → 每次编译一条假 warning。改为两文件并集判定。
+              IPTV_CHK="files/etc/uci-defaults/99-zz-iptv-vlan files/usr/sbin/iptv-vlan-apply"
+              for kw in '8021q' '2208' '3801' 'br-iptv' 'multicast_querier' \
+                        'query_interval' 'multicast_router' 'upstream_interface'; do
+                FOUND=0
+                for f in $IPTV_CHK; do
+                  grep -qF "$kw" "$f" 2>/dev/null && { FOUND=1; break; }
                 done
-              fi
+                [ "$FOUND" = 1 ] || V34_WARN="$V34_WARN IPTV:缺$kw"
+              done
               # 出厂配置不能留 disabled='1' / option verbose / 遗留 option port
               grep -qF "option disabled '0'" files/etc/config/rtp2httpd 2>/dev/null \
                 || V34_WARN="$V34_WARN rtp2httpd:出厂未启用"
@@ -1416,6 +1434,11 @@ jobs:
                 || V40_WARN="$V40_WARN ttyd:缺lws5.1兼容补丁"
               grep -qF 'TTYD_PATCH="$CUSTOM_DIR/ttyd/' diy-part1.sh 2>/dev/null \
                 || V40_WARN="$V40_WARN diy:缺ttyd补丁注入段"
+              # ★ v48：核查段 cwd 修复（相对路径必须指向仓库根，否则刷假 warning）
+              grep -qF 'cd "$GITHUB_WORKSPACE" || exit 1' .github/workflows/build-ponwrt.yml 2>/dev/null \
+                || V40_WARN="$V40_WARN workflow:缺核查段切仓库根"
+              grep -qF 'cd "$BUILD_ROOT/openwrt" || exit 1' .github/workflows/build-ponwrt.yml 2>/dev/null \
+                || V40_WARN="$V40_WARN workflow:缺核查段恢复源码根"
               if [ -n "$V40_WARN" ]; then
                 echo "::warning::v40 核查有缺项:$V40_WARN（仅提示，不阻断编译）"
               else
@@ -1423,6 +1446,8 @@ jobs:
               fi
             fi
           fi
+          # ★ v48：核查段结束，恢复源码根 cwd（无条件执行，与外层 if 无关）
+          cd "$BUILD_ROOT/openwrt" || exit 1
           for S in files/etc/uci-defaults/99-zz-dhcp-snooping                    files/etc/uci-defaults/99-zz-igmp-snooping; do
             if [ -f "$S" ] && grep -q "position='ruleset-pre'" "$S"; then
               echo "::warning::$S 用了非规范 position（应 ruleset-prepend，fw4 parse_enum 靠前缀匹配才生效）"

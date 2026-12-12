@@ -94,6 +94,14 @@ else
   ok 'igmpproxy 失效出厂配置已清除'
 fi
 
+# ★ v48：workflow 核查段 cwd 与仓库相对路径匹配（防止每轮刷假 warning）
+W=$(cat .github/workflows/build-ponwrt.yml 2>/dev/null || :)
+case "$W" in
+  *'cd "$GITHUB_WORKSPACE" || exit 1'*'cd "$BUILD_ROOT/openwrt" || exit 1'*)
+    ok 'workflow 核查段已切仓库根并恢复源码根（仓库相对路径能命中）' ;;
+  *) warn 'workflow 核查段 cwd 错配：v21~v40 核查用仓库相对路径却跑在源码根，每轮刷假 warning' ;;
+esac
+
 # ---- 6) 高频路径日志门控（清单第 3 节）---------------------------------
 # 只查「会被反复触发」的路径：hotplug 目录扫描 + hotplug/cron 调用的库。
 # uci-defaults 只跑一次、init.d 只在 start/stop 写，不属高频，不误报。

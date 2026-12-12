@@ -94,6 +94,11 @@ for f in .github/workflows/build-ponwrt.yml diy-part1.sh diy-part2.sh \
   [ -f "$f" ] || { warn "编译必需文件缺失: $f（从全量包补回）"; CORE=$((CORE + 1)); }
 done
 [ "$CORE" = 0 ] && ok '20 个编译/发布必需路径全部在位' || warn "$CORE 个必需路径缺失"
+W=$(cat .github/workflows/build-ponwrt.yml 2>/dev/null || :)
+case "$W" in
+  *'cd "$GITHUB_WORKSPACE" || exit 1'*'cd "$BUILD_ROOT/openwrt" || exit 1'*) ok '核查段 cwd 已修正（无假 warning 噪音）' ;;
+  *) warn '核查段 cwd 错配：仓库相对路径跑在源码根 → 每轮 3 条假 warning' ;;
+esac
 
 # YAML 粗检（不依赖 PyYAML）：缩进/制表符/重复顶层键
 YERR=0
