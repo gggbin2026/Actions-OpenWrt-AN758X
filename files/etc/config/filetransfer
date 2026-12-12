@@ -1,4 +1,0 @@
-# /etc/config/filetransfer —— 文件传输插件（系统 → 文件传输）
-# root 固定限制在 /www 及其子目录内，防止路径穿越到 /etc 等系统目录。
-config filetransfer 'main'
-	option root '/www'

@@ -1,9 +1,0 @@
-#!/bin/sh /etc/rc.common
-# ============================================================================
-# zz-iptv-vlan —— 每次开机复核 IPTV 双 VLAN / br-iptv / iptv 接口
-#   START=19（紧跟 zz-ipv6-off 的 18），赶在 netifd 应用配置前后都能补。
-#   真正的持续兜底是 hotplug.d/net/98-factory-defaults；这里作第二保险。
-# ============================================================================
-START=19
-start() { [ -x /usr/sbin/iptv-vlan-apply ] && /usr/sbin/iptv-vlan-apply >/dev/null 2>&1 || :; return 0; }
-boot()  { start; }
