@@ -1,0 +1,113 @@
+#!/bin/sh
+# ============================================================================
+# 99-zz-iptv-vlan —— IPTV 双 VLAN + br-iptv + Querier 出厂固化
+# 仓库：gggbin2026/Actions-OpenWrt-AN758X   ·   v39 / 2026-12-06
+#
+# 用户 2026-12-05 现机诊断后要求：
+#   · 两个 802.1Q VLAN：pon0.2208 / pon0.3801
+#   · 一个桥 br-iptv，把两个 VLAN 加进去，当 IPTV 接口用
+#   · IGMP Snooping 已开，multicast_querier 必须一起开
+#   · 顺带修 rtp2httpd「active with no instances」：disabled=1 是根因
+#
+# 设计原则（吃过 #37 / #38 / #50 的亏，这里一律不阻断开机）：
+#   · 全程条件式，不存在就跳过；只 logger，不写 ::error:: / ::warning::
+#   · **幂等**：共用库逐项补全（缺哪个补哪个）；用户自己填的 proto 保留，
+#     但 network.iptv.device 按用户明确要求固定为 br-iptv
+#   · ★ v39 去掉 sysfs 探测门控：UCI 不需要设备已存在，netifd 会等
+#     pon0 probe 完自动应用；uci-defaults 阶段探测只会因时机太早误跳过
+#   · **不 reload network / 不 fw4 reload**：uci-defaults 阶段由 boot 统一处理
+#   · netifd 原生支持 config device 的 igmp_snooping / multicast_querier /
+#     query_interval（netifd bridge.c:60-65）；multicast_router 无对应 UCI，
+#     仍由 hotplug 99-bridge-multicast 写 sysfs 兜底（v33 已有，这里补 UCI 层）
+# ============================================================================
+
+log() { logger -t iptv-vlan "$@" 2>/dev/null || :; }
+
+# ★ v39：双 VLAN / br-iptv / iptv 接口 / zone 全部交给共用库。
+#   旧版这里用 `/sys/class/net/pon0` 是否存在门控整段（uci-defaults 执行
+#   时 XPON 驱动常还没 probe → 全跳过），又用 `uci get network.iptv` 存在
+#   就整个跳过（→ 用户看到「两个 VLAN 有、桥却没有」）。两条都已根除：
+#   共用库无条件写 UCI、逐项幂等补全，netifd 会在设备出现时自动应用。
+if [ -x /usr/sbin/iptv-vlan-apply ]; then
+  /usr/sbin/iptv-vlan-apply >/dev/null 2>&1 || :
+  log "v39：已调用 iptv-vlan-apply（双 VLAN → br-iptv → network.iptv(device=br-iptv)）"
+else
+  log "提示：/usr/sbin/iptv-vlan-apply 不存在（旧固件 overlay？），由 hotplug 兜底"
+fi
+
+# ---------------------------------------------------------------
+# 3) 给**所有** bridge device 补 Snooping + Querier（含 br-lan）
+#    IGMP Snooping 开了但没 Querier → MDB 约 125s 老化，IPTV 两分钟断流。
+#    query_interval 单位 1/100 秒：6000=60s（netifd 默认 12500=125s）。
+#    ⚠ 桥自身 multicast_router=2 没有 UCI 选项，由 hotplug 写 sysfs，
+#      否则 CPU 端口收不到组播、rtp2httpd 拿不到流。
+# ---------------------------------------------------------------
+for sec in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
+  [ "$(uci -q get "network.${sec}.type" 2>/dev/null)" = "bridge" ] || continue
+  uci -q set "network.${sec}.igmp_snooping=1"
+  uci -q set "network.${sec}.multicast_querier=1"
+  uci -q set "network.${sec}.query_interval=6000"
+  uci -q set "network.${sec}.stp=0"
+  log "桥段 ${sec}: igmp_snooping=1 / multicast_querier=1 / query_interval=6000 / stp=0"
+done
+uci -q commit network
+
+# 首启桥已存在时立即套 sysfs（开机后 hotplug 还会再套一次，双保险）
+for b in /sys/class/net/*/bridge; do
+  [ -d "$b" ] || continue
+  setw() { [ -w "$1" ] || return 0; [ "$(cat "$1" 2>/dev/null)" = "$2" ] && return 0; echo "$2" > "$1" 2>/dev/null || true; }
+  setw "$b/multicast_snooping"        1
+  setw "$b/multicast_querier"         1
+  setw "$b/multicast_query_interval"  6000
+  setw "$b/multicast_router"          2
+  setw "$b/stp_state"                 0
+done
+log "sysfs 已套：所有桥 snooping=1 / querier=1 / interval=6000 / 自身 mrouter=2 / stp=0"
+
+# ---------------------------------------------------------------
+# 4) rtp2httpd 启动链（现机 'active with no instances' 的根因）
+#    官方 init.d 第 43-44 行：config_get_bool disabled; [ "$aux" = 1 ] && return 1
+#    → disabled=1 时 procd 根本不 open_instance，跟端口/防火墙/缺库都无关。
+# ---------------------------------------------------------------
+if [ -f /etc/config/rtp2httpd ] && [ -x /etc/init.d/rtp2httpd ]; then
+  uci -q set rtp2httpd.@rtp2httpd[0].disabled='0'
+  # 统一成 list 4022；删遗留 option port（否则回落程序默认 ANY:5140）
+  uci -q delete rtp2httpd.@rtp2httpd[0].listen 2>/dev/null || true
+  uci -q add_list rtp2httpd.@rtp2httpd[0].listen='4022'
+  uci -q delete rtp2httpd.@rtp2httpd[0].port 2>/dev/null || true
+  # ★ 删 verbose：init.d 会拼 "--verbose <值>"，但 --verbose 是 no_argument
+  #   计数开关，多出的值让 getopt 返回 '?'(63) → "[Supervisor] Unknown option! 63"
+  uci -q delete rtp2httpd.@rtp2httpd[0].verbose 2>/dev/null || true
+  # 组播出接口：只在用户没填时补，绝不覆盖后来在 LuCI 里改的值
+  if [ -z "$(uci -q get rtp2httpd.@rtp2httpd[0].upstream_interface 2>/dev/null)" ] && \
+     [ "$(uci -q get rtp2httpd.@rtp2httpd[0].advanced_interface_settings 2>/dev/null)" != "1" ]; then
+    # v39：共用库已无条件建好 br-iptv，不再需要 PON_OK 门控
+    uci -q set rtp2httpd.@rtp2httpd[0].upstream_interface='br-iptv'
+  fi
+  # external_m3u / maxclients / fcc_listen_port_range 一律保留原值
+  uci -q commit rtp2httpd
+  /etc/init.d/rtp2httpd enable >/dev/null 2>&1 || true
+  log "rtp2httpd：disabled=0 / listen 仅 4022 / 删 port+verbose / upstream=$(uci -q get rtp2httpd.@rtp2httpd[0].upstream_interface 2>/dev/null || echo br-iptv)（用户已填则不覆盖）"
+else
+  log "提示：rtp2httpd 配置或 init.d 不存在，跳过"
+fi
+
+# ---------------------------------------------------------------
+# 5) igmpproxy 残留兜底（v33 编译期已删包，这里处理旧 overlay）
+# ---------------------------------------------------------------
+if [ -x /etc/init.d/igmpproxy ]; then
+  /etc/init.d/igmpproxy stop    >/dev/null 2>&1 || true
+  /etc/init.d/igmpproxy disable >/dev/null 2>&1 || true
+  log "igmpproxy 残留已 stop+disable（v33 起不编入，避免与 rtp2httpd 抢 IGMP 加入）"
+fi
+rm -f /etc/config/igmpproxy 2>/dev/null || true
+rm -f /etc/rc.d/S*igmpproxy /etc/rc.d/K*igmpproxy 2>/dev/null || true
+
+# ---------------------------------------------------------------
+# 6) 清 LuCI 缓存，让「网络 → 接口」里新段可见
+# ---------------------------------------------------------------
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || :
+[ -d /tmp/luci-modulecache ] && rm -rf /tmp/luci-modulecache/* 2>/dev/null || :
+
+log "v39 完成：IPTV 双 VLAN → br-iptv / network.iptv / Querier 全桥开启 / rtp2httpd 可启动"
+exit 0

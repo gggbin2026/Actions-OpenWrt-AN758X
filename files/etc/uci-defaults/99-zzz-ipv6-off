@@ -1,0 +1,20 @@
+#!/bin/sh
+# 99-zzz-ipv6-off —— 首启把「IPv6 全关 / DHCP 租期 2h」做实并挂开机服务
+#   · 立即执行一次 ipv6-off-apply（含 v21 漏掉的 IPv6 源路由 sourcefilter）
+#   · enable zz-ipv6-off，以后每次开机复核，杜绝「保留配置」升级后复活
+#   · 不写 ::error:: / ::warning::，不阻断开机
+chmod 0755 /usr/sbin/ipv6-off-apply 2>/dev/null || :
+chmod 0755 /etc/init.d/zz-ipv6-off   2>/dev/null || :
+/usr/sbin/ipv6-off-apply >/dev/null 2>&1 || :
+# ★ v39：两个开机服务都 enable；并直接补 rc.d 链接。
+#   以前只有 uci-defaults 能 enable，而「保留配置」升级时 uci-defaults 不跑
+#   → 服务永远没链接 → 开机不复核 → IPv6「写了脚本却没关」。
+#   真正的持续兜底是 hotplug.d/net/98-factory-defaults（目录扫描，不需 enable）。
+for svc in zz-ipv6-off zz-iptv-vlan; do
+  [ -x "/etc/init.d/$svc" ] || continue
+  /etc/init.d/$svc enable >/dev/null 2>&1 || :
+  n="$(grep -o 'START=[0-9]*' "/etc/init.d/$svc" 2>/dev/null | head -1 | cut -d= -f2)"
+  [ -n "$n" ] && ln -sf "../init.d/$svc" "/etc/rc.d/S${n}${svc}" 2>/dev/null || :
+done
+logger -t ipv6-off "✅ v39 首启完成：IPv6(含源路由) 全关 / DHCP 租期 2h / 双服务已 enable / hotplug 兜底" 2>/dev/null || :
+exit 0

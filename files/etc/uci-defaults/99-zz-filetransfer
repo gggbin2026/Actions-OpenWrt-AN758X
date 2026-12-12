@@ -1,0 +1,12 @@
+#!/bin/sh
+# 99-zz-filetransfer —— 文件传输插件首启准备（两台机型都生效）
+#   · 建 /www/upload 默认子目录（文本/文件上传都可填这个子目录）
+#   · 清 LuCI 索引缓存，保证「系统 → 文件传输」菜单首次开机就出现
+#   · 不写任何 ::error:: / ::warning::，不阻断开机
+[ -d /www ] || mkdir -p /www 2>/dev/null || exit 0
+mkdir -p /www/upload 2>/dev/null || :
+chmod 0755 /www/upload 2>/dev/null || :
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || :
+[ -d /tmp/luci-modulecache ] && rm -rf /tmp/luci-modulecache/* 2>/dev/null || :
+logger -t filetransfer "✅ 文件传输就绪：/www（及 /www/upload）可写，菜单在 系统 → 文件传输" 2>/dev/null || :
+exit 0

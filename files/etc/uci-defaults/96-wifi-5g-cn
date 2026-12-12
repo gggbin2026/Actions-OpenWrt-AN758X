@@ -1,0 +1,78 @@
+#!/bin/sh
+# 96-wifi-5g-cn —— 全频段 WiFi 出厂默认值（由 diy-part2.sh 编译期生成）
+# 2026-11-29 用户要求：
+#   · 无线信道「都要选自动」 → 2.4G / 5G 一律 channel='auto'
+#   · 2.4G「通道带宽选 20M/40M，要同时支持 20 和 40M」
+#       → 设 40MHz 系列 htmode。802.11 规定 40MHz AP 必须接受 20MHz
+#         客户端（20/40 共存），所以 HE40/EHT40 就是「同时支持 20 和 40M」；
+#         设 HE20 反而只剩 20MHz。配合 channel=auto 由驱动自动选主信道。
+#   · 5G 保持原口径：160MHz（不支持时回落 80MHz），vendor mtwifi 用 EHT。
+COUNTRY='CN'
+CHANNEL='auto'
+HTMODE_5G='HE160'
+FALLBACK_5G='HE80'
+HTMODE_5G_EHT='EHT160'
+FALLBACK_5G_EHT='EHT80'
+HTMODE_2G='HE40'
+HTMODE_2G_EHT='EHT40'
+
+log() { logger -t wifi-cn "$@"; }
+
+if [ ! -f /etc/config/wireless ]; then
+	command -v wifi >/dev/null 2>&1 && wifi config >/dev/null 2>&1
+fi
+[ -f /etc/config/wireless ] || { log "未找到 /etc/config/wireless，跳过"; exit 0; }
+
+support_160() {
+	local phy="$1"
+	[ -z "$phy" ] && return 1
+	command -v iw >/dev/null 2>&1 || return 1
+	iw phy "$phy" info 2>/dev/null | grep -qE '160 MHz|80\+80 MHz' || return 1
+	return 0
+}
+
+changed=0
+for dev in $(uci -q show wireless | sed -n 's/^wireless\.\([A-Za-z0-9_-]*\)=wifi-device$/\1/p'); do
+	band="$(uci -q get wireless.$dev.band 2>/dev/null)"
+	hwmode="$(uci -q get wireless.$dev.hwmode 2>/dev/null)"
+	vtype="$(uci -q get wireless.$dev.type 2>/dev/null)"
+	phy="$(uci -q get wireless.$dev.phy 2>/dev/null)"
+
+	# 判定频段：新版 band='2g'/'5g'，旧版 hwmode='11g'/'11a'
+	is5g=0; is2g=0
+	[ "$band" = "5g" ] && is5g=1
+	[ "$band" = "2g" ] && is2g=1
+	[ -z "$band" ] && [ "$hwmode" = "11a" ] && is5g=1
+	[ -z "$band" ] && [ "$hwmode" = "11g" ] && is2g=1
+
+	# 两个频段都要：国家码 + 信道自动
+	ht=""
+	if [ "$is5g" = "1" ]; then
+		ht="$HTMODE_5G"; fallback="$FALLBACK_5G"
+		if [ "$vtype" = "mtwifi" ]; then ht="$HTMODE_5G_EHT"; fallback="$FALLBACK_5G_EHT"; fi
+		if [ -n "$phy" ] && ! support_160 "$phy"; then
+			ht="$fallback"; log "$dev：未检测到 160MHz 能力，回落为 $ht"
+		fi
+	elif [ "$is2g" = "1" ]; then
+		ht="$HTMODE_2G"
+		[ "$vtype" = "mtwifi" ] && ht="$HTMODE_2G_EHT"
+	else
+		log "$dev：频段未识别（band=$band hwmode=$hwmode），只设信道自动"
+	fi
+
+	uci -q set wireless.$dev.country="$COUNTRY"
+	uci -q set wireless.$dev.country_ie='1'
+	uci -q set wireless.$dev.channel="$CHANNEL"
+	[ -n "$ht" ] && uci -q set wireless.$dev.htmode="$ht"
+	log "$dev：country=$COUNTRY channel=$CHANNEL htmode=${ht:-保持原值}"
+	changed=1
+done
+
+if [ "$changed" = "1" ]; then
+	uci -q commit wireless
+	command -v wifi >/dev/null 2>&1 && wifi reload >/dev/null 2>&1 || true
+	log "已提交 wireless：全部射频 channel=auto；2.4G 20/40MHz 共存，5G 160/80MHz"
+else
+	log "未找到任何 wifi-device，未做修改"
+fi
+exit 0

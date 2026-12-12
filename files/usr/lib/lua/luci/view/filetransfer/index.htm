@@ -1,0 +1,85 @@
+<%+header%>
+<style>
+.ft-wrap{max-width:920px}
+.ft-wrap h3{font-size:16px;margin:18px 0 8px}
+.ft-box{border:1px solid #dcdfe6;border-radius:6px;padding:14px 16px;margin:10px 0;background:#fff}
+.ft-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0}
+.ft-row label{min-width:110px;font-weight:600}
+.ft-row input[type=text],.ft-row input[type=file],.ft-row textarea{font:inherit;padding:5px 8px;border:1px solid #c8ccd4;border-radius:4px}
+.ft-row textarea{width:100%;min-height:110px;font-family:monospace}
+.ft-btn{font:inherit;padding:6px 16px;border:1px solid #4a6cf7;border-radius:4px;background:#4a6cf7;color:#fff;cursor:pointer}
+.ft-btn.ghost{background:#fff;color:#4a6cf7}
+.ft-table{width:100%;border-collapse:collapse;font-size:14px}
+.ft-table th,.ft-table td{text-align:left;padding:7px 10px;border-bottom:1px solid #e8eaee}
+.ft-table th{background:#f6f7fa}
+.ft-note{color:#666;font-size:13px;line-height:1.6}
+.ft-del{color:#c0392b;text-decoration:none}
+</style>
+<div class="ft-wrap">
+  <h2><%:文件传输%></h2>
+  <p class="ft-note">把文件上传到 <code><%=root%></code>（uhttpd 的 WWW 根目录）。上传后可直接用
+  <code>http://192.168.1.1/文件名</code> 访问。支持子目录；文件名中的路径会被自动去掉。</p>
+
+  <% if msg ~= "" then %><p class="ft-note">✅ 操作已完成（<%=msg%>）</p><% end %>
+
+  <div class="ft-box">
+    <h3>① 文件上传（任意格式）</h3>
+    <form id="ft-up" method="post" enctype="multipart/form-data" action="<%=upload_url%>">
+      <input type="hidden" name="token" value="<%=token%>" />
+      <div class="ft-row">
+        <label for="ft-sub">目标子目录</label>
+        <input id="ft-sub" type="text" name="subdir" value="" placeholder="留空 = /www 根目录；如 upload、web、css" />
+      </div>
+      <div class="ft-row"><label for="ft-file">选择文件</label>
+        <input id="ft-file" type="file" name="file" multiple="multiple" /></div>
+      <div class="ft-row"><button class="ft-btn" type="submit">上传</button>
+        <span class="ft-note" id="ft-status"></span></div>
+    </form>
+  </div>
+
+  <div class="ft-box">
+    <h3>② 文本粘贴（HTML / CSS / JS / 配置，最稳）</h3>
+    <form id="ft-text" method="post" action="<%=upload_url%>">
+      <input type="hidden" name="token" value="<%=token%>" />
+      <div class="ft-row"><label for="ft-name">保存为</label>
+        <input id="ft-name" type="text" name="filename" value="myfile.txt" /></div>
+      <div class="ft-row"><label for="ft-sub2">目标子目录</label>
+        <input id="ft-sub2" type="text" name="subdir" value="" /></div>
+      <div class="ft-row"><textarea name="content" placeholder="把文件内容粘贴到这里…"></textarea></div>
+      <div class="ft-row"><button class="ft-btn ghost" type="submit">写入文件</button></div>
+    </form>
+  </div>
+
+  <div class="ft-box">
+    <h3>③ <%=root%> 现有文件</h3>
+    <table class="ft-table">
+      <tr><th>名称</th><th>大小</th><th>操作</th></tr>
+      <% for _, f in ipairs(files) do %>
+      <tr>
+        <td><a href="/<%=f.name%>" target="_blank"><%=f.name%></a><% if f.dir then %> /<% end %></td>
+        <td><% if not f.dir then %><%=f.size%> B<% else %>目录<% end %></td>
+        <td><% if not f.dir then %>
+          <a class="ft-del" href="<%=delete_url%>?name=<%=f.name%>"
+             onclick="return confirm('删除 <%=f.name%> ?')">删除</a><% end %></td>
+      </tr>
+      <% end %>
+    </table>
+  </div>
+</div>
+<script>
+(function(){
+  var f = document.getElementById('ft-up'), s = document.getElementById('ft-status');
+  if (!f) return;
+  f.addEventListener('submit', function(){
+    var d = document.getElementById('ft-sub').value.trim();
+    this.action = '<%=upload_url%>?subdir=' + encodeURIComponent(d);
+    if (s) s.textContent = '上传中…';
+  });
+  var t = document.getElementById('ft-text');
+  if (t) t.addEventListener('submit', function(){
+    var d = document.getElementById('ft-sub2').value.trim();
+    this.action = '<%=upload_url%>?subdir=' + encodeURIComponent(d);
+  });
+})();
+</script>
+<%+footer%>

@@ -1,0 +1,307 @@
+#!/bin/sh
+# ============================================================================
+# 98-factory-defaults —— 出厂默认「持续生效」兜底  ·  v43 / 2026-12-12（v40 建 / v41 rtp2httpd / v42 ttyd / v43 日志收敛）
+#
+# 为什么需要它（用户 2026-12-06 反馈 IPv6 没关 / br-iptv 没建的根因）：
+#   · uci-defaults 只在**首次开机**跑一次，执行完被 /etc/init.d/boot 删除；
+#     跨版本 sysupgrade 勾「保留配置」时旧 /etc/config/* 盖回来，且
+#     「uci-defaults 已执行」的标记也在 → **整批 uci-defaults 都不重跑**。
+#   · /etc/init.d/zz-ipv6-off 虽写成开机服务，但 enable 动作本身在
+#     99-zzz-ipv6-off（uci-defaults）里；uci-defaults 不跑 → 服务没 enable
+#     → 开机也不复核。这就是「脚本写了、注释说兜底了、实际没生效」。
+#
+# ★ /etc/hotplug.d/net/ 是**目录扫描**，不需要 enable / rc.d 链接：
+#   squashfs 里的脚本在 overlay 没有同名文件时始终可见，任何一次网络
+#   接口 up/down（开机 br-lan 起来必然发生）都会触发。保留配置也拦不住。
+#
+# 幂等：两个库都是「值不同才写」，且用 /tmp 标记 5 秒内不重复执行，
+#       避免 netifd 连续事件造成反复 commit。
+# ============================================================================
+
+# ---------------------------------------------------------------
+# ★ v43「日志太多」收敛（用户 2026-12-12）：
+#   旧版末尾**每次 net 事件无条件**写一条「复核完成（net 事件 ...）」长日志，
+#   加上两个库各一条「复核通过…无需写入」，开机分阶段事件（br-lan 起、
+#   lan1~4 起、br-iptv 起、WiFi 晚起）跨过 5 秒节流就会反复刷 logd。
+#   现在：① 两个库以 QUIET=1 调用，常态「复核通过」静默、「已写入」仍记；
+#         ② 所有本脚本日志走 f_log() 计数；
+#         ③ 末尾汇总只在 CHANGES>0 时输出一条，常态（无变更）**零日志**；
+#         ④ FACTORY_DEFAULTS_QUIET=1 可彻底静默（排障仍可看 logread）。
+#   排查需要细节时：MCAST_DEBUG=1 看 99-bridge-multicast 的逐项日志。
+# ---------------------------------------------------------------
+FACTORY_DEFAULTS_QUIET="${FACTORY_DEFAULTS_QUIET:-0}"
+CHANGES=0
+f_log() {
+  CHANGES=$((CHANGES + 1))
+  [ "$FACTORY_DEFAULTS_QUIET" = "1" ] && return 0
+  logger -t factory-defaults "$@" 2>/dev/null || :
+  return 0
+}
+
+[ -n "$INTERFACE" ] || exit 0
+case "$INTERFACE" in
+  lo|pppoe-*|*.*) exit 0 ;;   # 子接口/VLAN/拨号虚接口不必触发
+esac
+
+# 节流：同一轮开机只跑第一次（间隔 >5 秒允许再跑，便于热插拔补配置）
+STAMP=/tmp/factory-defaults.stamp
+now="$(date +%s 2>/dev/null || echo 0)"
+if [ -f "$STAMP" ]; then
+  last="$(cat "$STAMP" 2>/dev/null || echo 0)"
+  case "$last" in ''|*[!0-9]*) last=0 ;; esac
+  [ $((now - last)) -lt 5 ] && exit 0
+fi
+echo "$now" > "$STAMP" 2>/dev/null || :
+
+# v43：QUIET=1 让两个库只静默「复核通过」常态日志，「已写入」仍照常记录
+[ -x /usr/sbin/ipv6-off-apply ]   && IPV6_OFF_QUIET=1  /usr/sbin/ipv6-off-apply   >/dev/null 2>&1 || :
+[ -x /usr/sbin/iptv-vlan-apply ]  && IPTV_VLAN_QUIET=1 /usr/sbin/iptv-vlan-apply  >/dev/null 2>&1 || :
+
+# 顺手把三个开机服务 enable 一次（uci-defaults 没跑时这里补上）
+for svc in zz-ipv6-off zz-iptv-vlan maofan-collector; do
+  [ -x "/etc/init.d/$svc" ] && /etc/init.d/$svc enable >/dev/null 2>&1 || :
+done
+
+# ---------------------------------------------------------------
+# ★ v40：MaoFan 主题复核（保留配置升级时 uci-defaults 不重跑，这里补）
+#   ① 主题目录存在但 luci.themes.Maofan 没注册 → 补注册
+#   ② mediaurlbase 指向已删除目录（/luci-static/vantage 或旧 argon）→
+#      按 MaoFan → Bootstrap 自愈；指向合法目录则**不覆盖用户手动选择**
+#   ③ 采集器没 enable → 补 enable（编译进固件时 postinst 不执行）
+# ---------------------------------------------------------------
+if [ -d /www/luci-static/maofan ]; then
+  if [ -z "$(uci -q get luci.themes.Maofan 2>/dev/null)" ]; then
+    uci -q set luci.themes.Maofan=/luci-static/maofan
+    uci -q commit luci
+    f_log "补注册 luci.themes.Maofan"
+  fi
+  MEDIA="$(uci -q get luci.main.mediaurlbase 2>/dev/null)"
+  VALID=0
+  case "$MEDIA" in
+    /luci-static/*) [ -d "/www$MEDIA" ] && VALID=1 ;;
+  esac
+  if [ "$VALID" != 1 ]; then
+    for cand in /luci-static/maofan /luci-static/bootstrap; do
+      if [ -d "/www$cand" ]; then
+        uci -q set luci.main.mediaurlbase="$cand"
+        uci -q commit luci
+        f_log "mediaurlbase 自愈为 $cand"
+        break
+      fi
+    done
+  fi
+  if [ -f /etc/init.d/maofan-collector ]; then
+    # 同 99-zz-maofan：上游 git 源码是 100644，源码编译不会自动补执行位
+    [ -x /etc/init.d/maofan-collector ] \
+      || chmod 755 /etc/init.d/maofan-collector 2>/dev/null || :
+    [ -x /etc/init.d/maofan-collector ] \
+      && /etc/init.d/maofan-collector enable >/dev/null 2>&1 || :
+  fi
+
+  # ★ R3：低占用参数复核（保留配置升级会把上游默认 3/15 盖回来，
+  #   uci-defaults 又不重跑 → 采集器悄悄变回 20 次/分。这里每次 net 事件兜住）
+  MF_CFG=0
+  u_fix() {
+    _cur="$(uci -q get "$1" 2>/dev/null || true)"
+    [ "$_cur" != "$2" ] || return 0
+    uci -q set "$1=$2" 2>/dev/null || return 0
+    MF_CFG=1
+  }
+  u_fix maofan.main.interval        '10'
+  u_fix maofan.main.history_minutes '5'
+  u_fix maofan.main.wallpaper_mode  'gradient'
+  u_fix maofan.main.update_check    '0'
+  if [ "$MF_CFG" = 1 ]; then
+    uci -q commit maofan 2>/dev/null || :
+    [ -x /etc/init.d/maofan-collector ] \
+      && /etc/init.d/maofan-collector restart >/dev/null 2>&1 || :
+    f_log "已复核 MaoFan 低占用口径（interval=10 / history=5）并重启采集器"
+  fi
+
+  # ★ R3：陈旧 NAT 检测锁（进程被强杀时 trap 没跑，目录永久残留 →
+  #   之后点「NAT 检测」永远回 started:false。>120s 无进展才清）
+  if [ -d /tmp/maofan-nat.lock ]; then
+    _mt="$(stat -c %Y /tmp/maofan-nat.lock 2>/dev/null || echo 0)"
+    case "$_mt" in ''|*[!0-9]*) _mt=0 ;; esac
+    [ "$_mt" -gt 0 ] && [ $((now - _mt)) -gt 120 ] \
+      && rmdir /tmp/maofan-nat.lock 2>/dev/null || :
+  fi
+fi
+
+# ---------------------------------------------------------------
+# ★ v41：rtp2httpd 启动链「持续复核」（用户 2026-12-12 反馈还是起不来）
+#   真因：disabled='0' / 删 option verbose / 删 option port / enable+restart
+#   全部写在 **uci-defaults**（99-zz-iptv-vlan 与 99-zzz-services-boot）里，
+#   而 uci-defaults 只在首次开机跑一次；sysupgrade 勾「保留配置」、或在
+#   LuCI 里点过停用、或旧 overlay 带回 disabled='1'，这两个脚本都不重跑
+#   → init.d 第 43-44 行 `config_get_bool disabled; [ "$aux" = 1 ] && return 1`
+#   → procd 不 open_instance → 「active with no instances」，无 bind 报错、
+#   日志里一条 rtp2httpd 都没有。之前 IPv6 / br-iptv 都是这么"写了却没生效"。
+#   这里按同样的目录扫描思路做运行期兜底：**值不对才写，写了才 restart**，
+#   正常固件零写入、零重启；进程没起则补一次 start。
+# ---------------------------------------------------------------
+if [ -f /etc/config/rtp2httpd ] && [ -x /etc/init.d/rtp2httpd ]; then
+  R2H=0
+  r_fix() {
+    _cur="$(uci -q get "$1" 2>/dev/null || true)"
+    [ "$_cur" != "$2" ] || return 0
+    uci -q set "$1=$2" 2>/dev/null || return 0
+    R2H=1
+  }
+  r_del() {
+    uci -q get "$1" >/dev/null 2>&1 || return 0
+    uci -q delete "$1" 2>/dev/null || return 0
+    R2H=1
+  }
+  r_fix rtp2httpd.@rtp2httpd[0].disabled '0'
+  # option verbose 会让 init.d 拼出 "--verbose <值>"，getopt 返回 '?'(63)
+  r_del rtp2httpd.@rtp2httpd[0].verbose
+  # 遗留单端口 HTTP 监听；只在 listen 为空时被 init.d 回退读取
+  r_del rtp2httpd.@rtp2httpd[0].port
+  # 唯一 HTTP 监听：4022（先把整张 listen 列表归一，再补回 4022）
+  _L="$(uci -q get rtp2httpd.@rtp2httpd[0].listen 2>/dev/null || true)"
+  if [ "$_L" != "4022" ]; then
+    uci -q delete rtp2httpd.@rtp2httpd[0].listen 2>/dev/null || :
+    uci -q add_list rtp2httpd.@rtp2httpd[0].listen='4022' 2>/dev/null || :
+    R2H=1
+  fi
+  # 组播出接口：用户自己填的值绝不覆盖；只在为空且未开高级模式时补 br-iptv
+  if [ -z "$(uci -q get rtp2httpd.@rtp2httpd[0].upstream_interface 2>/dev/null)" ] \
+     && [ "$(uci -q get rtp2httpd.@rtp2httpd[0].advanced_interface_settings 2>/dev/null)" != "1" ] \
+     && [ -d /sys/class/net/br-iptv ]; then
+    uci -q set rtp2httpd.@rtp2httpd[0].upstream_interface='br-iptv' 2>/dev/null || :
+    R2H=1
+  fi
+  # FCC 本地 UDP 端口池：为空或非法才补默认（合法自定义原样保留，v22 口径）
+  _F="$(uci -q get rtp2httpd.@rtp2httpd[0].fcc_listen_port_range 2>/dev/null || true)"
+  case "$_F" in
+    ''|*[!0-9-]*) uci -q set rtp2httpd.@rtp2httpd[0].fcc_listen_port_range='40000-40100' 2>/dev/null || :; R2H=1 ;;
+  esac
+  if [ "$R2H" = 1 ]; then
+    uci -q commit rtp2httpd 2>/dev/null || :
+    /etc/init.d/rtp2httpd enable  >/dev/null 2>&1 || :
+    /etc/init.d/rtp2httpd restart >/dev/null 2>&1 || :
+    f_log "rtp2httpd 配置已修复并重启（disabled=0 / listen 仅 4022 / 删 verbose+port / FCC 池在位）"
+  elif ! ps w 2>/dev/null | grep -q '[r]tp2httpd' ; then
+    # 配置没问题但进程没起（procd 实例丢失 / 曾被 stop）：补一次 start
+    /etc/init.d/rtp2httpd enable >/dev/null 2>&1 || :
+    /etc/init.d/rtp2httpd start  >/dev/null 2>&1 || :
+    f_log "rtp2httpd 进程缺失，已补 start（:4022）"
+  fi
+fi
+
+# ---------------------------------------------------------------
+# ★ v42：ttyd 网页终端「持续复核」（用户 2026-12-12 反馈还是「连接失败」）
+#
+# 【先答「是不是防火墙」】不是。全仓实读：firewall.ttyd_lan 是
+#   src=lan / proto=tcp / dest_port=7681 / target=ACCEPT 的**放行**规则；
+#   fw4 的 zone lan 默认 input=ACCEPT 本来就不拦本机 7681；
+#   multicast-allow.nft 的独立 table 是 policy accept + 只 accept 组播；
+#   rogue-dhcp.nft 只 drop udp 67→68。没有任何 REJECT/DROP 碰 7681。
+#   所以往防火墙再加放行规则**治不了**这个症状。
+#
+# 【真因，与 v41 的 rtp2httpd 完全同构】
+#   v35 把「删 option interface 绑定 / enable=1 / port=7681 / command=/
+#   bin/login / enable+restart」全写在 99-zzz-services-boot（uci-defaults）
+#   里，而 uci-defaults 只在首次开机跑一次。sysupgrade 勾「保留配置」、
+#   旧 overlay 盖回官方默认 `option interface '@lan'`、或 LuCI 里保存过
+#   终端设置，这些脚本都不重跑 → ttyd.init 的 `${interface:+-i $interface}`
+#   让 ttyd 只监听 br-lan 的 IP；term.js 却是
+#   `iframe.src='http://'+window.location.hostname+':7681'`，hostname 对不上
+#   就必然「无法连接」。v41 加了目录扫描兜底却漏了 ttyd —— 本段补上。
+#
+# 【顺带修的两处编译期缺陷】
+#   ① 99-zzz-services-boot 用「firewall.ttyd_lan 段存在就整个跳过」，
+#      段存在但字段残缺不会补全（br-iptv 同款坑）→ 这里逐项幂等补全。
+#   ② 那条规则写进 UCI 后**没有 fw4 reload**，规则根本没进 nftables
+#      （现机脚本 tools/终端_现机修复.sh 有 reload，所以现机脚本能修、
+#      编译期不行）→ 这里只在规则真变了才 reload 一次。
+#
+# 幂等：值不同才写、写了才 restart；正常固件零写入、零重启、零 reload。
+# ---------------------------------------------------------------
+if [ -f /etc/config/ttyd ] && [ -x /etc/init.d/ttyd ]; then
+  TTYD=0
+  t_fix() {
+    _cur="$(uci -q get "$1" 2>/dev/null || true)"
+    [ "$_cur" != "$2" ] || return 0
+    uci -q set "$1=$2" 2>/dev/null || return 0
+    TTYD=1
+  }
+  t_del() {
+    uci -q get "$1" >/dev/null 2>&1 || return 0
+    uci -q delete "$1" 2>/dev/null || return 0
+    TTYD=1
+  }
+  t_fix ttyd.@ttyd[0].enable  '1'
+  t_fix ttyd.@ttyd[0].port    '7681'
+  # command 为空 → ttyd_instance 第 45 行 `[ -z "$command" ] && return 1`
+  if [ -z "$(uci -q get ttyd.@ttyd[0].command 2>/dev/null)" ]; then
+    uci -q set ttyd.@ttyd[0].command='/bin/login' 2>/dev/null || :
+    TTYD=1
+  fi
+  # ★ 关键：官方 ttyd.config 默认就是 `option interface '@lan'`
+  t_del ttyd.@ttyd[0].interface
+  # Basic Auth 会让 iframe 反复弹框
+  t_del ttyd.@ttyd[0].credential
+  # term.js 明确不支持 port=0 随机端口
+  case "$(uci -q get ttyd.@ttyd[0].port 2>/dev/null)" in
+    ''|0) uci -q set ttyd.@ttyd[0].port='7681' 2>/dev/null || :; TTYD=1 ;;
+  esac
+
+  # 防火墙放行规则：逐项幂等补全（不是「段存在就跳过」）
+  FW=0
+  f_fix() {
+    _cur="$(uci -q get "$1" 2>/dev/null || true)"
+    [ "$_cur" != "$2" ] || return 0
+    uci -q set "$1=$2" 2>/dev/null || return 0
+    FW=1
+  }
+  [ -n "$(uci -q get firewall.ttyd_lan 2>/dev/null)" ] \
+    || { uci -q set firewall.ttyd_lan=rule 2>/dev/null || :; FW=1; }
+  f_fix firewall.ttyd_lan.name      'Allow-ttyd-from-LAN'
+  f_fix firewall.ttyd_lan.src       'lan'
+  f_fix firewall.ttyd_lan.proto     'tcp'
+  f_fix firewall.ttyd_lan.dest_port '7681'
+  f_fix firewall.ttyd_lan.target    'ACCEPT'
+
+  if [ "$FW" = 1 ]; then
+    uci -q commit firewall 2>/dev/null || :
+    # 只在规则真变了才重载；已建立的 SSH 不受影响
+    if command -v fw4 >/dev/null 2>&1; then
+      fw4 reload >/dev/null 2>&1 || :
+    else
+      /etc/init.d/firewall restart >/dev/null 2>&1 || :
+    fi
+    f_log "ttyd_lan 放行规则已补齐并重载防火墙（LAN→本机 TCP 7681）"
+  fi
+
+  if [ "$TTYD" = 1 ]; then
+    uci -q commit ttyd 2>/dev/null || :
+    /etc/init.d/ttyd enable  >/dev/null 2>&1 || :
+    /etc/init.d/ttyd restart >/dev/null 2>&1 || :
+    f_log "ttyd 配置已修复并重启（无 interface 绑定 → 0.0.0.0:7681）"
+  elif ! ps w 2>/dev/null | grep -q '[t]tyd' ; then
+    # 配置没问题但进程没起（procd 实例丢失 / 曾被 stop）：补一次 start
+    /etc/init.d/ttyd enable >/dev/null 2>&1 || :
+    /etc/init.d/ttyd start  >/dev/null 2>&1 || :
+    f_log "ttyd 进程缺失，已补 start（:7681）"
+  fi
+fi
+
+# 桥级 sysfs：桥自身 multicast_router=2（CPU 才收得到组播）
+for b in /sys/class/net/*/bridge; do
+  [ -d "$b" ] || continue
+  setw() { [ -w "$1" ] || return 0; [ "$(cat "$1" 2>/dev/null)" = "$2" ] && return 0; echo "$2" > "$1" 2>/dev/null || :; }
+  setw "$b/multicast_snooping"        1
+  setw "$b/multicast_querier"         1
+  setw "$b/multicast_query_interval"  6000
+  setw "$b/multicast_router"          2
+  setw "$b/stp_state"                 0
+done
+
+# ★ v43：常态（CHANGES=0）零日志；只有真发生修复/变更才打印一条汇总，
+#   具体是哪一项修复由上面的 f_log 各自写明，不再每次事件重复刷长句。
+if [ "$CHANGES" -gt 0 ] && [ "$FACTORY_DEFAULTS_QUIET" != "1" ]; then
+  logger -t factory-defaults "复核完成（net 事件 $INTERFACE/$ACTION）：共 $CHANGES 处修复/变更；范围含 MaoFan 主题 / 采集器 / rtp2httpd / ttyd 终端 / IPv6 全关 / br-iptv+iptv 接口 / Querier / STP 关闭" 2>/dev/null || :
+fi
+exit 0

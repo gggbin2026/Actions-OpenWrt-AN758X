@@ -1,0 +1,187 @@
+#!/bin/sh
+# ================================================================
+# 99-z-custom-defaults —— 出厂默认值（首次开机由 uci-defaults 执行）
+# 仓库：gggbin2026/Actions-OpenWrt-AN758X
+#
+# 2026-11-22 补回：同步上游时这个出厂默认文件整组丢失过一次，
+# 而文档里一直写着「root/admin / DNS 缓存 / 内网 NTP」。
+# 2026-11-23 再修：DNS 已改为「全交 PassWall、系统不配上游」，
+#   本文件原先写的三条上游 + noresolv 会被后面的 99-zz-passwall-dns
+#   删掉，可日志却仍宣称配了三条上游，与事实相反 —— 现已移除。
+#
+# 本文件负责：
+#   1) root 密码 = admin          2) LAN IP = 192.168.1.1
+#   3) 时区 Asia/Shanghai(CST-8)  4) DNS 缓存参数（不配上游，PassWall 独占）
+#   5) 内网 NTP server + DHCP option 42 + 防火墙放行 UDP 123
+#   6) 运行期关 IPv6（编译期符号已在 configs/*.config 里关掉）
+#   7) 顺序分配 IP（dnsmasq --dhcp-sequential-ip）
+#
+# ⚠ 只在首次开机生效。sysupgrade 若勾「保留配置」，旧 /etc/shadow、
+#   /etc/config/* 会盖回来 —— 跨版本升级务必不要保留配置。
+# ================================================================
+
+log() { logger -t custom-defaults "$@"; }
+
+# ---------------------------------------------------------------
+# 1. root 密码固定为 admin
+#    用固定 md5crypt hash 直接改 /etc/shadow，避开 busybox passwd
+#    在非 tty 环境下拒绝从管道读两次密码的问题。
+# ---------------------------------------------------------------
+ROOT_HASH='$1$AN758x$xsMirP8vbGcPsTLgPNLjS1'
+if [ -f /etc/shadow ]; then
+  # sed 替换串里的 $ 是字面量（sed 只在正则部分把 $ 当行尾），
+  # crypt base64 字符集不含 & 与 |，用 | 作分隔符避开 / 。
+  sed -i "s|^root:[^:]*:|root:${ROOT_HASH}:|" /etc/shadow
+  chmod 600 /etc/shadow
+  log "root 密码已设为 admin"
+else
+  log "警告：/etc/shadow 不存在，root 密码未设置"
+fi
+
+# ---------------------------------------------------------------
+# 2. LAN 管理地址 / 时区
+# ---------------------------------------------------------------
+uci -q set network.lan.ipaddr='192.168.1.1'
+uci -q set network.lan.netmask='255.255.255.0'
+uci -q commit network
+
+uci -q set system.@system[0].zonename='Asia/Shanghai'
+uci -q set system.@system[0].timezone='CST-8'
+
+# ---------------------------------------------------------------
+# 3. DNS 缓存参数（★ 不配任何上游）
+# ---------------------------------------------------------------
+# 本版 DNS 全交 PassWall：LAN → PassWall dnsmasq(53) → chinadns-ng。
+# 系统 dnsmasq 只负责 DHCP 与缓存，**不写 server / noresolv**，
+# 未启用 PassWall 时自然回落 WAN 下发的 DNS，不会断网。
+# 真正的接管逻辑在 99-zz-passwall-dns（本文件之后执行）。
+if uci -q get dhcp.@dnsmasq[0] >/dev/null 2>&1; then
+  uci -q set dhcp.@dnsmasq[0].cachesize='10000'
+  uci -q set dhcp.@dnsmasq[0].dnsforwardmax='1000'
+  uci -q set dhcp.@dnsmasq[0].rebind_protection='0'
+  # ★ 顺序分配 IP（LuCI：网络 → DHCP/DNS → 高级设置 → 顺序分配 IP）
+  #   dnsmasq.init 里 append_bool sequential_ip "--dhcp-sequential-ip"，
+  #   开启后按地址池顺序发 IP，而不是按客户端 MAC 哈希。
+  uci -q set dhcp.@dnsmasq[0].sequential_ip='1'
+  # ★ 过滤 IPv6 AAAA 记录：内核 IPv6 栈已关，客户端拿到 AAAA 也连不上，
+  #   直接不返回，避免「IPv6 还活着」的错觉。
+  uci -q set dhcp.@dnsmasq[0].filter_aaaa='1'
+  log "dnsmasq: cachesize=10000 重绑定保护=关 sequential_ip=1 filter_aaaa=1；不配上游，DNS 由 PassWall 独占"
+else
+  log "警告：dhcp.@dnsmasq[0] 不存在，DNS 缓存参数未写入"
+fi
+
+# ---------------------------------------------------------------
+# 4. 内网 NTP：本机当服务器 + option 42 下发 + 防火墙放行 UDP 123
+# ---------------------------------------------------------------
+if ! uci -q get system.ntp >/dev/null 2>&1; then
+  uci -q set system.ntp=timeserver
+fi
+uci -q set system.ntp.enable_server='1'
+uci -q delete system.ntp.server 2>/dev/null
+uci -q add_list system.ntp.server='ntp.aliyun.com'
+uci -q add_list system.ntp.server='time1.cloud.tencent.com'
+uci -q add_list system.ntp.server='cn.pool.ntp.org'
+uci -q commit system
+
+# 只补 42，不动已有的 option 6/3 等
+if ! uci -q get dhcp.lan.dhcp_option 2>/dev/null | grep -q '^42,'; then
+  uci -q add_list dhcp.lan.dhcp_option='42,192.168.1.1'
+fi
+uci -q commit dhcp
+
+# 具名 rule，先删后建保证幂等
+uci -q delete firewall.lan_ntp 2>/dev/null
+uci -q batch <<'UCI'
+set firewall.lan_ntp=rule
+set firewall.lan_ntp.name='Allow-LAN-NTP'
+set firewall.lan_ntp.src='lan'
+set firewall.lan_ntp.proto='udp'
+set firewall.lan_ntp.dest_port='123'
+set firewall.lan_ntp.target='ACCEPT'
+commit firewall
+UCI
+log "NTP: enable_server=1, DHCP option 42, 防火墙放行 UDP 123"
+
+# ---------------------------------------------------------------
+# 4b. ★ v26 用户要求：「加上 Ntp 那，那个完整的时间格式要打上勾」
+#     LuCI「系统 → 系统」时间/时区区的两个开关，已在官方 luci master
+#     源码逐行核对（modules/luci-mod-system/htdocs/luci-static/resources/
+#     view/system/system.js 第 153 / 155 行）：
+#       · clock_timestyle  form.Flag      _("Full TimeZone Name")
+#         勾上（=1）→ formatTime() 用 timeStyle:'full'，显示完整时区名
+#         与完整时间；不勾 → 只显示 GMT+8 这类偏移（timeStyle:'long'）
+#       · clock_hourcycle  form.ListValue  _("Time Format")
+#         值 ''=默认 / 'h12'=12 小时制 / 'h23'=24 小时制
+#     用户说的「完整的时间格式」就是前者那个复选框；顺手把时间格式设成
+#     24 小时制，两者一起才是界面上想要的完整显示。
+#     写在 /etc/config/system 的 config system 段；uci-defaults 首启只跑
+#     一次，之后管理员在界面里手动改不会被覆盖。
+# ---------------------------------------------------------------
+uci -q set system.@system[0].clock_timestyle='1'
+uci -q set system.@system[0].clock_hourcycle='h23'
+uci -q commit system
+log "完整时间格式: clock_timestyle=1（已勾）, clock_hourcycle=h23（24 小时制）"
+
+# ---------------------------------------------------------------
+# 5. ★ IPv6 全关（用户 2026-11-29：凡是涉及 IPv6 的默认都关闭）
+#    编译期 CONFIG_IPV6 / CONFIG_KERNEL_IPV6 已 is not set，
+#    odhcp6c / odhcpd-ipv6only / luci-proto-ipv6 / dnsmasq_full_dhcpv6
+#    也全部未编入（configs/*.config 实读确认无一个 IPv6 包 =y）。
+#
+#    但 /bin/config_generate 首次开机仍会无条件生成：
+#        config globals 'globals' / option dhcp_default_duid 'auto'
+#    并在内核存在 /proc/sys/net/ipv6 时生成 ula_prefix / ip6assign /
+#    <if>6 接口 / ipv6=1 —— 旧 overlay 升级时更会整组带回来。
+#    下面逐项清干净，对应 LuCI 里的四个开关：
+#      · 网络 → 接口 → 全局网络选项：IPv6 ULA 前缀 / 默认 DUID
+#      · 网络 → 接口 → WAN 高级设置：获取 IPv6 地址 / 委托 IPv6 前缀
+#      · 网络 → 接口 → LAN 高级设置：委派 IPv6 前缀 / IPv6 分配长度
+#      · LAN → DHCP 服务器 → IPv6 设置：RA / DHCPv6 / NDP 代理
+# ---------------------------------------------------------------
+
+# 5.1 全局：删默认 DUID + ULA 前缀
+#     dhcp_default_duid 官方说明：删掉它会退回基于 MAC 的 type 3 DUID；
+#     本固件 IPv6 全关，两个都不需要。
+uci -q delete network.globals.dhcp_default_duid 2>/dev/null
+uci -q delete network.globals.ula_prefix 2>/dev/null
+
+# 5.2 删 WAN6 / 所有 DHCPv6 别名接口（含新版 wan_6）
+uci -q delete network.wan6 2>/dev/null
+uci -q delete network.wan_6 2>/dev/null
+for sec in $(uci -q show network 2>/dev/null | sed -n "s/^network\.\([A-Za-z0-9_-]*\)\.proto='dhcpv6'$/\1/p"); do
+  uci -q delete "network.$sec" 2>/dev/null
+  log "IPv6: 已删 DHCPv6 接口 $sec"
+done
+
+# 5.3 逐接口清 IPv6 字段 + 显式关「获取 IPv6」「委派 IPv6 前缀」
+#     delegate='0' 是 LuCI「委派 IPv6 前缀」复选框的关闭值；
+#     ipv6='0' 是「获取 IPv6 地址」的关闭值；ip6assign 是「IPv6 分配长度」。
+for sec in $(uci -q show network 2>/dev/null | sed -n 's/^network\.\([A-Za-z0-9_-]*\)=interface$/\1/p'); do
+  [ "$sec" = "loopback" ] && continue   # 回环口不参与 IPv6，别给它加无关字段
+  for k in ip6assign ip6class ip6hint ip6prefix ip6ifaceid ip6weight; do
+    uci -q delete "network.$sec.$k" 2>/dev/null
+  done
+  uci -q set "network.$sec.ipv6=0"
+  uci -q set "network.$sec.delegate=0"
+done
+
+# 5.4 LAN / WAN 的 DHCPv6、RA、NDP 全部「禁用」（LuCI 里显示为禁用，不是留空）
+for k in ra dhcpv6 ndp ra_management ra_default ra_flags ra_slaac ra_offlink ndproxy_slave ndproxy_routing master; do
+  uci -q delete "dhcp.lan.$k" 2>/dev/null
+done
+uci -q set dhcp.lan.ra='disabled'
+uci -q set dhcp.lan.dhcpv6='disabled'
+uci -q set dhcp.lan.ndp='disabled'
+# 5.5 全局 dnsmasq 过滤 AAAA（见第 3 段），PassWall 的 IPv6 过滤也显式关
+uci -q set passwall.@global[0].filter_proxy_ipv6='0' 2>/dev/null
+
+uci -q commit network
+uci -q commit dhcp
+uci -q commit passwall 2>/dev/null
+if [ -x /etc/init.d/odhcpd ]; then
+  /etc/init.d/odhcpd disable >/dev/null 2>&1 || true
+  /etc/init.d/odhcpd stop    >/dev/null 2>&1 || true
+fi
+log "IPv6 全关：DUID/ULA/WAN6/所有 DHCPv6 接口/ip6assign/ipv6/delegate/RA/DHCPv6/NDP 均已清；sequential_ip=1；odhcpd 已停"
+exit 0

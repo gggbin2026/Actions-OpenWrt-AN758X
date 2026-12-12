@@ -1,0 +1,164 @@
+#!/bin/sh
+# ================================================================
+# 99-zz-igmp-snooping —— 所有桥 / 每个网口的 IGMP Snooping 与组播放行
+#
+# 2026-11-23 初版：只写 UCI igmp_snooping=1 + br-lan sysfs。
+# 2026-11-25 扩展（用户要求「每个网口开启 igmp snooping 及开启组播流量」）：
+#   · UCI：遍历**所有** type=bridge 的段（不只 br-lan）
+#   · 运行期：交给 /etc/hotplug.d/net/99-bridge-multicast 逐桥逐端口套用
+#       multicast_snooping=1 / multicast_querier=1（★ 没 querier 会 ~125s 后断流）
+#       每端口 multicast_router / fast_leave / 无线 multicast_to_unicast
+#   · 防火墙：注册 multicast-allow.nft 显式放行 IGMP(协议2) + 224.0.0.0/4 UDP
+#   · 2026-12-05（v33，用户「igmpproxy 和 rtp2httpd 有冲突，要删除」）：
+#       · igmpproxy 编译期整组移除（两份 config 的 =y 改成 is not set）
+#       · 这里改为运行期兜底：stop + disable 残留服务、删 /etc/config/igmpproxy
+#       · 新增 fw4 原生 UCI rule mcast_allow_udp_fwd，把「目的 224.0.0.0/4
+#         的 UDP」在 forward 链也放行；不用独立 table 的 forward hook，
+#         避免 policy accept 绕过 fw4 自己的防火墙规则
+#       · omcproxy 是 luci-app-onu 硬依赖，保留，默认仍不自动启用
+#
+# 为什么这样分层：IGMP Snooping 是**桥**的属性，不是物理端口的属性；
+# 端口上能设的是 multicast_router / fast_leave / to_unicast。
+# 用户说的「每个网口开启」= 每个桥都开 + 该桥每个端口都显式配置，
+# 见 hotplug 脚本。uci-defaults 只跑一次，hotplug 在桥/端口出现时反复套用。
+#
+# 2026-12-01（用户：「STP 就别开起来，不然速度特别慢」）：
+#   · 本脚本**同时**对所有 bridge 段显式写 stp=0，hotplug 同步写
+#     /sys/class/net/<br>/bridge/stp_state=0 立即生效。
+#   · ⚠ IGMP Snooping ≠ STP：前者是桥的组播监听（用户明确要过，保留），
+#     后者是 802.1D 生成树（防二层环路，收敛期 30~50s 不转发）。两者互不相关，
+#     关 STP **不会**影响 IPTV 组播、Querier、DHCP Snooping。
+#   · 为什么还要显式写 0：OpenWrt 旧版 config_generate / 部分上游 board.d
+#     会在 lan 里带 `option stp '1'`；跨版本 sysupgrade 勾「保留配置」也会把
+#     旧 /etc/config/network 的 stp=1 带回来。不写死 0 就可能被这两种路径复活。
+#
+# ⚠ 日志口径：全部 logger -t igmp-snoop，绝不输出 ::warning:: / ::error::
+#   （那是 GitHub Actions 注解语法，在路由器上会变成一条无意义错误日志）。
+# ================================================================
+
+log() { logger -t igmp-snoop "$@"; }
+
+# ---- 1) UCI：所有 bridge 段写 igmp_snooping=1 + stp=0 ------------------
+BRSEC=""
+for s in $(uci -q show network 2>/dev/null \
+           | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
+  if [ "$(uci -q get "network.$s.type" 2>/dev/null)" = "bridge" ]; then
+    BRSEC="$BRSEC $s"
+  fi
+done
+
+# 旧式写法兜底：config interface 'lan' 带 option type 'bridge'
+if [ -z "$BRSEC" ] && [ "$(uci -q get network.lan.type 2>/dev/null)" = "bridge" ]; then
+  BRSEC="lan"
+fi
+
+if [ -n "$BRSEC" ]; then
+  for s in $BRSEC; do
+    uci -q set "network.$s.igmp_snooping=1"
+    # 明确关闭生成树：不写这一行，旧配置 / 上游默认值里的 stp=1 会留着
+    uci -q set "network.$s.stp=0"
+  done
+  uci -q commit network
+  log "已写入 UCI: 全部 bridge 段[$BRSEC] igmp_snooping=1 / stp=0（network reload 后生效）"
+else
+  log "提示：/etc/config/network 里没找到 type=bridge 的段；运行期 hotplug 仍会直接写 sysfs 兜底（含 stp_state=0）"
+fi
+
+# ---- 2) 运行期：逐桥逐端口立即套用（首启桥已存在时）------------------
+HOTPLUG="/etc/hotplug.d/net/99-bridge-multicast"
+if [ -f "$HOTPLUG" ]; then
+  MCAST_DEBUG=1 sh "$HOTPLUG" 2>/dev/null || true
+  log "已执行 $HOTPLUG：所有桥 Snooping + Querier + 每个端口 mrouter/fast_leave"
+else
+  log "警告：$HOTPLUG 不存在，逐端口参数未套用（仅 UCI 生效）"
+fi
+
+# ---- 3) 防火墙：显式放行 IGMP 与组播（带静态校验与降级）--------------
+NFT_FILE="/etc/multicast-allow.nft"
+if [ -f "$NFT_FILE" ]; then
+  CHECK_OK=1
+  if command -v nft >/dev/null 2>&1; then
+    TMP="$(mktemp)"
+    grep -v '^table inet multicast_allow$' "$NFT_FILE" \
+      | grep -v '^flush table inet multicast_allow$' > "$TMP"
+    if ! nft -c -f "$TMP" >/dev/null 2>&1; then
+      log "组播放行片段静态校验未通过，改用最简写法"
+      cat > "$NFT_FILE" <<'EOF'
+table inet multicast_allow
+flush table inet multicast_allow
+table inet multicast_allow {
+    chain input {
+        type filter hook input priority -10; policy accept;
+        ip protocol 2 accept
+        ip daddr 224.0.0.0/4 meta l4proto udp accept
+        ip daddr 224.0.0.0/4 accept
+    }
+}
+EOF
+      grep -v '^table inet multicast_allow$' "$NFT_FILE" \
+        | grep -v '^flush table inet multicast_allow$' > "$TMP"
+      if ! nft -c -f "$TMP" >/dev/null 2>&1; then
+        CHECK_OK=0
+        log "最简写法仍校验失败：跳过注册 include，保证 fw4 主 ruleset 能加载"
+      fi
+    fi
+    rm -f "$TMP"
+  else
+    log "提示：本机无 nft 命令，跳过静态校验，交由 fw4 加载时判断"
+  fi
+
+  if [ "$CHECK_OK" = "1" ]; then
+    uci -q delete firewall.multicast_allow_include 2>/dev/null || true
+    uci set firewall.multicast_allow_include=include
+    uci set firewall.multicast_allow_include.enabled='1'
+    uci set firewall.multicast_allow_include.type='nftables'
+    uci set firewall.multicast_allow_include.path="$NFT_FILE"
+    uci set firewall.multicast_allow_include.position='ruleset-prepend'
+    uci commit firewall
+    log "已注册 fw4 include：IGMP(协议2) + 224.0.0.0/4 UDP 在 input 链显式放行"
+  fi
+else
+  log "警告：$NFT_FILE 不存在，跳过组播放行注册（不影响 UCI 与 sysfs 部分）"
+fi
+
+# ---- 4) fw4 原生规则：目的 224.0.0.0/4 的 UDP 在 forward 也放行 --------
+# 为什么用 UCI rule 而不是独立 table 的 forward hook：
+#   nftables 的 base chain 若 policy accept，未匹配任何规则的包也会按
+#   policy 被 accept 并终止该 hook，从而绕过 fw4 自己的 forward 规则。
+#   交给 fw4 在自己链里生成 accept，只命中组播目的地址，不动任何单播规则。
+uci -q delete firewall.mcast_allow_udp_fwd 2>/dev/null || true
+uci -q batch <<'UCI'
+set firewall.mcast_allow_udp_fwd=rule
+set firewall.mcast_allow_udp_fwd.name='Allow-Multicast-UDP'
+set firewall.mcast_allow_udp_fwd.family='ipv4'
+set firewall.mcast_allow_udp_fwd.proto='udp'
+set firewall.mcast_allow_udp_fwd.src='*'
+set firewall.mcast_allow_udp_fwd.dest='*'
+set firewall.mcast_allow_udp_fwd.dest_ip='224.0.0.0/4'
+set firewall.mcast_allow_udp_fwd.target='ACCEPT'
+commit firewall
+UCI
+log "已注册 fw4 原生规则 mcast_allow_udp_fwd：目的 224.0.0.0/4 的 UDP 放行（含 forward）"
+
+# ---- 5) igmpproxy 残留兜底（v33 编译期已移除，这里处理旧 overlay）------
+# 用户：「igmpproxy 和 rtp2httpd 冲突，删除或关闭」。
+# 冲突机理：igmpproxy 向上游发 IGMP Report 把组播流拉进 LAN，rtp2httpd
+# 自己也 IP_ADD_MEMBERSHIP 加组，两者在同一上行抢同一个组播组。
+# 新固件没有这个包；但跨版本 sysupgrade 勾「保留配置」时，旧 overlay 里的
+# /etc/init.d/igmpproxy、/etc/config/igmpproxy、rc.d 链接会被带回来。
+if [ -x /etc/init.d/igmpproxy ]; then
+  /etc/init.d/igmpproxy stop    >/dev/null 2>&1 || true
+  /etc/init.d/igmpproxy disable >/dev/null 2>&1 || true
+  log "igmpproxy 残留：已 stop + disable（v33 起不再编入，避免与 rtp2httpd 抢 IGMP 加入）"
+fi
+rm -f /etc/config/igmpproxy 2>/dev/null || true
+rm -f /etc/rc.d/S*igmpproxy /etc/rc.d/K*igmpproxy 2>/dev/null || true
+# omcproxy 是 luci-app-onu 硬依赖，保留；默认不自动启用（见 99-zzz-services-boot）
+log "组播上游：rtp2httpd(:4022) 自己订阅（填 upstream_interface）；igmpproxy 已关闭/删除；omcproxy 保留按需启用"
+
+# ---- 6) 清 LuCI 缓存 ---------------------------------------------------
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null
+[ -d /tmp/luci-modulecache ] && rm -rf /tmp/luci-modulecache/* 2>/dev/null
+
+log "v33 组播配置完成：所有桥 Snooping+Querier / 每端口已配置 / IGMP(2)+224.0.0.0/4 UDP 已放行(input+native rule) / igmpproxy 已关闭 / STP=0"
+exit 0
