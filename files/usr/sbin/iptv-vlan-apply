@@ -1,7 +1,7 @@
 #!/bin/sh
 # ============================================================================
 # iptv-vlan-apply —— IPTV 双 VLAN + br-iptv 桥 + IPTV 接口（幂等，可反复执行）
-# 仓库：gggbin2026/Actions-OpenWrt-AN758X  ·  v39 / 2026-12-06
+# 仓库：gggbin2026/Actions-OpenWrt-AN758X  ·  v43 / 2026-12-12（v39 建，v43 常态日志收敛）
 #
 # 用户 2026-12-06 反馈：「pon0.3801 那两个你设置了，但是没有建立这个网桥
 #   将这个两个端口加入。并在接口处你应该建一个 IPTV 接口，并将 br-iptv
@@ -34,7 +34,11 @@ VLANS="${VLANS:-2208 3801}"
 BR="${BR:-br-iptv}"
 IPTV_PROTO="${IPTV_PROTO:-none}"
 
-log() { logger -t iptv-vlan "$@" 2>/dev/null || :; }
+log() {
+  # v43：hotplug 常态调用传 IPTV_VLAN_QUIET=1 → 本库零日志
+  [ "${IPTV_VLAN_QUIET:-0}" = "1" ] && return 0
+  logger -t iptv-vlan "$@" 2>/dev/null || :
+}
 
 if ! uci -q show network >/dev/null 2>&1; then
   log "uci 不可用，跳过"; exit 0

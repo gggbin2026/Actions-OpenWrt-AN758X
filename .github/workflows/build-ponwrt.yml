@@ -762,7 +762,7 @@ jobs:
           done
           if [ -n "$DUP_ON" ]; then
             echo "::error::插件去重校验失败，以下已剔除项又被启用:$DUP_ON"
-            echo "  v40：默认主题 MaoFan（四件套），Vantage 全组（主题/APP/中文包）与 ARGON 均已停用并进禁用名单；统计界面由 MaoFan 自带仪表盘接管；R3 采集器固化为低占用口径（10s/5min）；v41 IPv6 全段扫描 / rtp2httpd 持续兜底 / DSA 网口速率补丁 / 配置清单；v42 ttyd 终端持续复核"
+            echo "  v40：默认主题 MaoFan（四件套），Vantage 全组（主题/APP/中文包）与 ARGON 均已停用并进禁用名单；统计界面由 MaoFan 自带仪表盘接管；R3 采集器固化为低占用口径（10s/5min）；v41 IPv6 全段扫描 / rtp2httpd 持续兜底 / DSA 网口速率补丁 / 配置清单；v42 ttyd 终端持续复核；v43 日志整理与运行期日志收敛"
             echo "  v33：igmpproxy 整组已移除（与 rtp2httpd 抢 IGMP 加入）；组播只留 omcproxy；DDNS 只留花生壳、代理只留 PassWall；FastNet + Homebox 并存"
             exit 1
           fi
@@ -880,7 +880,7 @@ jobs:
           done
           # v33：igmpproxy 模板文件不再要求存在；若仓库里仍有残留只提示不阻断
           if [ -f files/etc/config/igmpproxy ]; then
-            echo "::warning::仓库里仍有 files/etc/config/igmpproxy（v33 已删除该包），cp -a 不会删旧文件；可执行 rm -f files/etc/config/igmpproxy 清掉，固件里由 99-zz-igmp-snooping 运行期兜底删除"
+            echo "::warning::仓库里仍有 files/etc/config/igmpproxy（v33 已删除该包，cp -a 不会删旧文件）；执行 sh scripts/tidy-repo.sh --apply 一键整理仓库即可清掉，固件内由 99-zz-igmp-snooping 运行期兜底删除"
           fi
           if ! grep -qF 'igmpproxy' "$SNOOP_SCRIPT"; then
             echo "::error::$SNOOP_SCRIPT 缺少 igmpproxy 运行期关闭兜底（已刷旧固件时靠它 stop/disable）"
@@ -1310,6 +1310,22 @@ jobs:
                 || V40_WARN="$V40_WARN IPv6:缺全段开关扫描"
               [ -f 配置清单.md ] 2>/dev/null \
                 || V40_WARN="$V40_WARN 缺配置清单文档"
+              # ★ v43：日志/文档自动整理 + 运行期日志收敛（全部非阻断）
+              [ -f scripts/tidy-repo.sh ] 2>/dev/null \
+                || V40_WARN="$V40_WARN 缺仓库自动整理脚本"
+              grep -qF 'f_log() {' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
+                || V40_WARN="$V40_WARN hotplug:缺日志收敛包装"
+              grep -qF 'FACTORY_DEFAULTS_QUIET' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
+                || V40_WARN="$V40_WARN hotplug:缺静默开关"
+              grep -qF 'IPV6_OFF_QUIET' files/usr/sbin/ipv6-off-apply 2>/dev/null \
+                || V40_WARN="$V40_WARN IPv6库:缺常态日志静默"
+              grep -qF 'IPTV_VLAN_QUIET' files/usr/sbin/iptv-vlan-apply 2>/dev/null \
+                || V40_WARN="$V40_WARN IPTV库:缺常态日志静默"
+              # 仓库卫生：只 echo 一行中文提示，不产生 annotation 噪音
+              LEGACY=$(ls -1 7581-*-清单.txt 2>/dev/null | wc -l)
+              if [ "$LEGACY" -gt 1 ] || [ -f files/etc/config/igmpproxy ] || [ -d custom/vantage ]; then
+                echo "ℹ 仓库有历史日志/说明残留，编译不受影响；上传后执行 sh scripts/tidy-repo.sh --apply 可一键整理"
+              fi
               # ★ v42：ttyd 网页终端持续复核（与 rtp2httpd 同构，不是防火墙问题）
               grep -qF 'ttyd.@ttyd[0].interface' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
                 || V40_WARN="$V40_WARN hotplug:缺ttyd启动链持续兜底"
@@ -1338,7 +1354,7 @@ jobs:
                 || V40_WARN="$V40_WARN hotplug:缺主题复核"
               # 兼容层已不再需要：custom/vantage 若还在只提示，不影响编译
               if [ -f custom/vantage/argon-fix.css ] || [ -f custom/vantage/app.css ]; then
-                V40_WARN="$V40_WARN custom/vantage:旧补丁文件未清理（可跑清理脚本）"
+                V40_WARN="$V40_WARN custom/vantage:旧补丁未清理（sh scripts/tidy-repo.sh --apply）"
               fi
               # v39 沿用项
               for kw in "u_set \"network.\$sec.ipv6\" '0'" \

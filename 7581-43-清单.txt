@@ -1,0 +1,112 @@
+7581-43 交付清单 · 增量包
+==============================================================
+生成时间: 2026-12-12 09:40 (Asia/Shanghai)
+包类型: 增量（相对线上 v42 状态的纯增量；含一次性仓库整理合并.sh）
+文件数: 10（含本清单）
+未压缩合计: 494798 bytes (483.2 KB)
+线上基线: 6ceb4c8（v42 已完整上传；含 30 个历史遗留待整理）
+
+════════════════════════════════════════════════════════════════
+  v43（2026-12-12）：通读复核 / 日志与文档自动整理合并 /
+                    运行期日志收敛
+════════════════════════════════════════════════════════════════
+
+用户本轮：「帮我通读仓库的文件、代码，再次修复核验一下，按照配置清单等排查一下
+哪里有问题，哪里还需要修复优化的？现在我仓库里日志太多了，能自动帮我整理合并优化吗？」
+
+【一】先给核验结论：固件逻辑面**没有新错误**
+  · 线上 HEAD `6ceb4c8`，v42 已完整上传成功（137 文件，与本地 v42 逐字节一致）
+  · 按 `配置清单.md` 19 项逐条核验 → 19/19 在位
+  · 5 个 YAML / 39 个 run 块 bash -n / 56+2 个 shell / 2 个 Python /
+    JS·Lua·ucode·CSS·nft 静态 → 0 错误
+  · `env:` 块内 `${{ env. }}` = 0（#50 同类）；核查段整段实跑 = ALL_OK
+  · 双机 LuCI 一致性 45 个共有 + Nokia 集客 AC 2 包（符合预期）
+  · 两份 config：MaoFan 四包 4/4、`ethtool-full`、`ttyd`、IPv6 栈未编，全 ✅
+  · 单机型 / 双机型下载页渲染 rc=0；上游三层比对 rc=0（无可借鉴修复）
+  ⇒ IPv6 全关、br-iptv、rtp2httpd、ttyd 终端、双频同步、DSA 速率、MaoFan
+    低占用、保留 5 条 Release 等既有修复全部在位，本轮**不动任何固件逻辑**。
+
+【二】查出的真问题：两层「日志太多」
+
+① 仓库文件层：30 个历史遗留、约 666 KB
+   10 个 .md（其中 6 份旧版说明）、6 个 `7581-*-清单.txt`、
+   9 个 `tools/` 脚本的根目录副本、5 个 `custom/vantage/` 旧补丁、
+   `files/etc/config/igmpproxy`、4 个一次性清理脚本。
+   实际影响：
+     · `igmpproxy` 残留被 workflow 的 `cp -a ... files/."` **编进 rootfs**
+       （v33 已删该包，运行期兜底删，但编译期带上不干净），且每次编译触发
+       一条 `::warning::`；
+     · `custom/vantage/` 触发核查段另一条 `::warning::`（v40 起 diy 已不引用）。
+
+② 运行期日志层
+   `hotplug.d/net/98-factory-defaults` 末尾**每次 net 事件无条件**写一条
+   「复核完成（net 事件 …）」长日志；两个库各再写「复核通过…无需写入」。
+   开机分阶段事件（br-lan 起 / lan1~4 起 / br-iptv 起 / WiFi 晚起）跨过
+   5 秒节流就反复刷 logd，与「低内存 / 低 CPU / 长时间不卡不死」口径相悖。
+   （`99-bridge-multicast` 已是 DEBUG=1 才打印，无需改动。）
+
+【三】自动整理合并优化：`scripts/tidy-repo.sh`
+   · 默认 `--check` 只读列出滞留项、永远 exit 0；`--apply` 才删除并打印整理报告
+   · 白名单保护 4 份保留文档（README / RELEASES / 固件修复与配置总览 / 配置清单）
+     与 `configs/` `files/` `scripts/` `tools/` `custom/maofan/` `diy-*`，一字不动
+   · 只删明确列举的 30 类历史遗留；历史清单 txt **只留最新一个**，杜绝再堆积
+   · 不新增文档，内容去向直接打印；下载页正文仍只由 `gen-release-notes.py` 一处生成
+   · 增量包带一次性 `仓库整理合并.sh`（调 --apply，执行后自删）
+   线上副本实跑：137 → 108 文件、根目录 10 → 4 个 md、6 → 1 个清单、
+   `custom/vantage` 与 `igmpproxy` 残留清除、二次 --check「已干净」、
+   删除后与 v42 工作区逐文件比对内容 0 差异。
+
+【四】运行期日志收敛
+   · 两个库 `log()` 支持 `IPV6_OFF_QUIET` / `IPTV_VLAN_QUIET` → 库零日志
+   · hotplug 98 以 QUIET=1 调用两库；新增 `f_log()` 计数 +
+     `FACTORY_DEFAULTS_QUIET`；末尾汇总只在 `CHANGES>0` 时输出一条；
+     `ps` 进程兜底匹配放宽（官方 `ttyd -p` / `rtp2httpd --noconfig` 都能命中）
+   · workflow 两条 warning 措辞改指向自动整理脚本，核查段加 5 条 v43 检查
+     （全部非阻断），另加一条中文卫生提示（只在有遗留时 echo，不产生 annotation）
+   · 三份文档同步 v43；修掉总览里 `tools/xxx.sh` 历史占位写法
+   口径：**常态（配置都对、服务都在跑）零 logger、零重启、零 reload**；
+   只有真发生修复/重启才输出「具体明细 + 一条汇总」，排障信息一条不少。
+   现机手动跑 `tools/出厂默认_现机修复.sh` 时不设 QUIET，库照常打印全部明细。
+
+【五】刻意不改（原则不变）
+   不动两份 config 任何一个 =y；不关 PPE 硬件卸载；不编「一点守护
+   doti-kids-router」；不覆盖上游 MaoFan 全文；不新增文档、不新增 DROP/REJECT
+   规则；核查段全部非阻断（避开 #37/#38/#50 误伤）；`RELEASES.md` 不在增量包里
+   （线上 5 行真实发布记录不覆盖）。
+
+【六】验证
+  ✅ 5 YAML / 39 run 块 / 58 shell / 2 Python / JS·Lua·ucode·CSS·nft 静态 0 错误
+  ✅ workflow 核查段（含 v41/v42/v43 共 14 条）= ALL_OK
+  ✅ tidy-repo.sh --check / --apply / 二次 --check：30 → 0 → 0，幂等，
+     白名单文件逐字节不变
+  ✅ fake UCI 完整已配置态（含服务在跑）：0 条 logger、无 start/restart/reload、
+     state 逐字节幂等
+  ✅ fake UCI 真变更态（@lan 复活 + delegate=1）：2 条 logger（明细+汇总）、
+     ttyd restart 触发、二次即静默
+  ✅ FACTORY_DEFAULTS_QUIET=1：0 条 logger 但仍执行修复
+  ✅ 双机一致性 / 单机·双机下载页 / 上游三层比对未受影响，rc=0
+
+【七】上传
+  cp -a ~/7581-43-增量/. .        # 或全量，二选一；拿不准就全量
+  sh 仓库整理合并.sh               # ★ 仅增量包带：自动整理 30 个历史遗留，自删
+  sh scripts/tidy-repo.sh          # 复核：应显示「已干净」
+  sh scripts/check-upstream.sh    # 固定动作，只读
+  git add -A && git commit -m "chore: v43 日志与文档自动整理 + 运行期日志收敛" && git push origin main
+
+  ⚠ 整理脚本的删除动作需随 `git add -A` 一起提交（cp -a 不会删旧文件）。
+  ⚠ 刷机别勾「保留配置」、刷完 Ctrl+F5；别用 Re-run failed jobs，重新触发即可。
+  ⚠ 沙盒没真机、没跑 make。常态 `logread -e factory-defaults` 没有新日志是
+    **预期行为**（v43 日志收敛），不是"脚本没跑"；排障用 MCAST_DEBUG=1。
+
+  历史 7581-42-* 及更早 zip 一律作废，以本 7581-43-* 为准。
+
+— 文件清单（字节）—  共 10 个文件（含本清单）
+    177787  .github/workflows/build-ponwrt.yml
+     38085  README.md
+     15378  files/etc/hotplug.d/net/98-factory-defaults
+      6969  files/usr/sbin/iptv-vlan-apply
+      8488  files/usr/sbin/ipv6-off-apply
+      5248  scripts/tidy-repo.sh
+       659  仓库整理合并.sh
+    221013  固件修复与配置总览.md
+     13710  配置清单.md

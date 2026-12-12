@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-# 98-factory-defaults —— 出厂默认「持续生效」兜底  ·  v42 / 2026-12-12（v40 建，v41 rtp2httpd，v42 ttyd）
+# 98-factory-defaults —— 出厂默认「持续生效」兜底  ·  v43 / 2026-12-12（v40 建 / v41 rtp2httpd / v42 ttyd / v43 日志收敛）
 #
 # 为什么需要它（用户 2026-12-06 反馈 IPv6 没关 / br-iptv 没建的根因）：
 #   · uci-defaults 只在**首次开机**跑一次，执行完被 /etc/init.d/boot 删除；
@@ -18,6 +18,26 @@
 #       避免 netifd 连续事件造成反复 commit。
 # ============================================================================
 
+# ---------------------------------------------------------------
+# ★ v43「日志太多」收敛（用户 2026-12-12）：
+#   旧版末尾**每次 net 事件无条件**写一条「复核完成（net 事件 ...）」长日志，
+#   加上两个库各一条「复核通过…无需写入」，开机分阶段事件（br-lan 起、
+#   lan1~4 起、br-iptv 起、WiFi 晚起）跨过 5 秒节流就会反复刷 logd。
+#   现在：① 两个库以 QUIET=1 调用，常态「复核通过」静默、「已写入」仍记；
+#         ② 所有本脚本日志走 f_log() 计数；
+#         ③ 末尾汇总只在 CHANGES>0 时输出一条，常态（无变更）**零日志**；
+#         ④ FACTORY_DEFAULTS_QUIET=1 可彻底静默（排障仍可看 logread）。
+#   排查需要细节时：MCAST_DEBUG=1 看 99-bridge-multicast 的逐项日志。
+# ---------------------------------------------------------------
+FACTORY_DEFAULTS_QUIET="${FACTORY_DEFAULTS_QUIET:-0}"
+CHANGES=0
+f_log() {
+  CHANGES=$((CHANGES + 1))
+  [ "$FACTORY_DEFAULTS_QUIET" = "1" ] && return 0
+  logger -t factory-defaults "$@" 2>/dev/null || :
+  return 0
+}
+
 [ -n "$INTERFACE" ] || exit 0
 case "$INTERFACE" in
   lo|pppoe-*|*.*) exit 0 ;;   # 子接口/VLAN/拨号虚接口不必触发
@@ -33,8 +53,9 @@ if [ -f "$STAMP" ]; then
 fi
 echo "$now" > "$STAMP" 2>/dev/null || :
 
-[ -x /usr/sbin/ipv6-off-apply ]   && /usr/sbin/ipv6-off-apply   >/dev/null 2>&1 || :
-[ -x /usr/sbin/iptv-vlan-apply ]  && /usr/sbin/iptv-vlan-apply  >/dev/null 2>&1 || :
+# v43：QUIET=1 让两个库只静默「复核通过」常态日志，「已写入」仍照常记录
+[ -x /usr/sbin/ipv6-off-apply ]   && IPV6_OFF_QUIET=1  /usr/sbin/ipv6-off-apply   >/dev/null 2>&1 || :
+[ -x /usr/sbin/iptv-vlan-apply ]  && IPTV_VLAN_QUIET=1 /usr/sbin/iptv-vlan-apply  >/dev/null 2>&1 || :
 
 # 顺手把三个开机服务 enable 一次（uci-defaults 没跑时这里补上）
 for svc in zz-ipv6-off zz-iptv-vlan maofan-collector; do
@@ -52,7 +73,7 @@ if [ -d /www/luci-static/maofan ]; then
   if [ -z "$(uci -q get luci.themes.Maofan 2>/dev/null)" ]; then
     uci -q set luci.themes.Maofan=/luci-static/maofan
     uci -q commit luci
-    logger -t factory-defaults "补注册 luci.themes.Maofan" 2>/dev/null || :
+    f_log "补注册 luci.themes.Maofan"
   fi
   MEDIA="$(uci -q get luci.main.mediaurlbase 2>/dev/null)"
   VALID=0
@@ -64,7 +85,7 @@ if [ -d /www/luci-static/maofan ]; then
       if [ -d "/www$cand" ]; then
         uci -q set luci.main.mediaurlbase="$cand"
         uci -q commit luci
-        logger -t factory-defaults "mediaurlbase 自愈为 $cand" 2>/dev/null || :
+        f_log "mediaurlbase 自愈为 $cand"
         break
       fi
     done
@@ -94,7 +115,7 @@ if [ -d /www/luci-static/maofan ]; then
     uci -q commit maofan 2>/dev/null || :
     [ -x /etc/init.d/maofan-collector ] \
       && /etc/init.d/maofan-collector restart >/dev/null 2>&1 || :
-    logger -t factory-defaults "已复核 MaoFan 低占用口径（interval=10 / history=5）并重启采集器" 2>/dev/null || :
+    f_log "已复核 MaoFan 低占用口径（interval=10 / history=5）并重启采集器"
   fi
 
   # ★ R3：陈旧 NAT 检测锁（进程被强杀时 trap 没跑，目录永久残留 →
@@ -160,12 +181,12 @@ if [ -f /etc/config/rtp2httpd ] && [ -x /etc/init.d/rtp2httpd ]; then
     uci -q commit rtp2httpd 2>/dev/null || :
     /etc/init.d/rtp2httpd enable  >/dev/null 2>&1 || :
     /etc/init.d/rtp2httpd restart >/dev/null 2>&1 || :
-    logger -t factory-defaults "rtp2httpd 配置已修复并重启（disabled=0 / listen 仅 4022 / 删 verbose+port / FCC 池在位）" 2>/dev/null || :
-  elif ! ps w 2>/dev/null | grep -q '[r]tp2httpd --' ; then
+    f_log "rtp2httpd 配置已修复并重启（disabled=0 / listen 仅 4022 / 删 verbose+port / FCC 池在位）"
+  elif ! ps w 2>/dev/null | grep -q '[r]tp2httpd' ; then
     # 配置没问题但进程没起（procd 实例丢失 / 曾被 stop）：补一次 start
     /etc/init.d/rtp2httpd enable >/dev/null 2>&1 || :
     /etc/init.d/rtp2httpd start  >/dev/null 2>&1 || :
-    logger -t factory-defaults "rtp2httpd 进程缺失，已补 start（:4022）" 2>/dev/null || :
+    f_log "rtp2httpd 进程缺失，已补 start（:4022）"
   fi
 fi
 
@@ -251,19 +272,19 @@ if [ -f /etc/config/ttyd ] && [ -x /etc/init.d/ttyd ]; then
     else
       /etc/init.d/firewall restart >/dev/null 2>&1 || :
     fi
-    logger -t factory-defaults "ttyd_lan 放行规则已补齐并重载防火墙（LAN→本机 TCP 7681）" 2>/dev/null || :
+    f_log "ttyd_lan 放行规则已补齐并重载防火墙（LAN→本机 TCP 7681）"
   fi
 
   if [ "$TTYD" = 1 ]; then
     uci -q commit ttyd 2>/dev/null || :
     /etc/init.d/ttyd enable  >/dev/null 2>&1 || :
     /etc/init.d/ttyd restart >/dev/null 2>&1 || :
-    logger -t factory-defaults "ttyd 配置已修复并重启（无 interface 绑定 → 0.0.0.0:7681）" 2>/dev/null || :
-  elif ! ps w 2>/dev/null | grep -q '[t]tyd -p' ; then
+    f_log "ttyd 配置已修复并重启（无 interface 绑定 → 0.0.0.0:7681）"
+  elif ! ps w 2>/dev/null | grep -q '[t]tyd' ; then
     # 配置没问题但进程没起（procd 实例丢失 / 曾被 stop）：补一次 start
     /etc/init.d/ttyd enable >/dev/null 2>&1 || :
     /etc/init.d/ttyd start  >/dev/null 2>&1 || :
-    logger -t factory-defaults "ttyd 进程缺失，已补 start（:7681）" 2>/dev/null || :
+    f_log "ttyd 进程缺失，已补 start（:7681）"
   fi
 fi
 
@@ -278,5 +299,9 @@ for b in /sys/class/net/*/bridge; do
   setw "$b/stp_state"                 0
 done
 
-logger -t factory-defaults "复核完成（net 事件 $INTERFACE/$ACTION）：MaoFan 主题 / 采集器(执行位+低占用参数+NAT锁) / rtp2httpd 启动链 / ttyd 终端 / IPv6 全关 / br-iptv+iptv 接口 / Querier / STP 关闭" 2>/dev/null || :
+# ★ v43：常态（CHANGES=0）零日志；只有真发生修复/变更才打印一条汇总，
+#   具体是哪一项修复由上面的 f_log 各自写明，不再每次事件重复刷长句。
+if [ "$CHANGES" -gt 0 ] && [ "$FACTORY_DEFAULTS_QUIET" != "1" ]; then
+  logger -t factory-defaults "复核完成（net 事件 $INTERFACE/$ACTION）：共 $CHANGES 处修复/变更；范围含 MaoFan 主题 / 采集器 / rtp2httpd / ttyd 终端 / IPv6 全关 / br-iptv+iptv 接口 / Querier / STP 关闭" 2>/dev/null || :
+fi
 exit 0
