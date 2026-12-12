@@ -103,6 +103,18 @@ case "$W" in
   *) warn 'workflow 核查段 cwd 错配：v21~v40 核查用仓库相对路径却跑在源码根，每轮刷假 warning' ;;
 esac
 
+# ★ v50：运行记录清理必须「每次编译都执行」（参考 OPNWRT5.4 的 r29.65a）
+W=$(cat .github/workflows/build-ponwrt.yml 2>/dev/null || :)
+case "$W" in
+  *'run-cleanup:'*'KEEP_WORKFLOW_RUNS'*)
+    if printf '%s\n' "$W" | grep -qE '^[[:space:]]+uses:[[:space:]]+Mattraks/delete-workflow-runs'; then
+      warn '旧条件式 run 清理残段仍在（retain_days 与只留 5 条口径打架）'
+    else
+      ok '每次编译都执行 run-cleanup（独立 job，无 needs/if），旧条件式残段已清'
+    fi ;;
+  *) warn '缺每次执行的 run-cleanup：Actions 运行列表会越堆越多' ;;
+esac
+
 # ---- 6) 高频路径日志门控（清单第 3 节）---------------------------------
 # 只查「会被反复触发」的路径：hotplug 目录扫描 + hotplug/cron 调用的库。
 # uci-defaults 只跑一次、init.d 只在 start/stop 写，不属高频，不误报。

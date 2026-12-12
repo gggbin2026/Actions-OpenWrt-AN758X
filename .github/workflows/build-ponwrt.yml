@@ -43,7 +43,14 @@ env:
   #   由 publish job 统一重命名发布；此项保留仅为兼容旧配置。
   UPLOAD_RECOVERY: 'true'
   RELEASE_LOG_FILE: RELEASES.md      # 每次发布（含两台）追加一行记录
-  CLEAN_WORKFLOW_RUNS: 'false'       # 默认不删 workflow run 日志，方便倒查
+  # ★ v50（参考 OPNWRT5.4-WDS-AP-RAX3000Q-VS010 的 r29.65a 口径）：
+  #   Actions 运行列表只保留最近 5 条（含本次 run），**每次编译都执行**。
+  #   旧做法是 `CLEAN_WORKFLOW_RUNS: 'false'` + 挂在 build 成功条件下的
+  #   Mattraks/delete-workflow-runs@v2（retain_days:90 与「只留 5」口径还打架），
+  #   默认从不执行、build 失败就跳过、两台 matrix 各跑一次 —— 不是「每次都执行」。
+  #   现在由独立 job run-cleanup（无 needs / 无 if / continue-on-error）在
+  #   workflow 触发时无条件创建；与 KEEP_FW_RELEASES 同为 5 条口径。
+  KEEP_WORKFLOW_RUNS: '5'
   # 固件文件名插入构建时间戳。下划线无冒号：upload-artifact 拒绝 `: " < > | * ?`。
   # 改名后同名覆盖失效，旧资产会累积在同一个 Release，需手动清理。
   FW_TS_NAME: 'true'
@@ -187,6 +194,48 @@ permissions:
 
 
 jobs:
+  # ★ v50：参考 OPNWRT5.4-WDS-AP-RAX3000Q-VS010 的 r29.65a「每次编译自动清」
+  #   口径。放独立 job、**无 needs / 无 if**：哪怕 build 失败、publish 被跳过、
+  #   upload_release=false、toolchain-only，这一轮也照样执行 —— 这正是用户
+  #   要的「每次都执行」。参考仓库的注释说得很清楚：放 cleanup 会被 skipped，
+  #   不可靠；放第一个总在跑的 job 才可靠。
+  #   step 级 continue-on-error + 脚本全容错：清理本身出问题绝不影响编译。
+  run-cleanup:
+    name: 清理历史运行记录 · 只留最近 5 次
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 只保留最近 5 次编译记录
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEEP: ${{ env.KEEP_WORKFLOW_RUNS }}
+        run: |
+          set -u
+          # 取「当前 workflow」的 id，再列它自己的 runs（不碰其它 workflow）
+          WF_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.workflow_id') || exit 0
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$WF_ID/runs?per_page=100" > /tmp/runs.json || exit 0
+          python3 - <<'PY'
+          import json, os, subprocess
+          KEEP = int(os.environ.get('KEEP', '5'))
+          cur = int(os.environ['GITHUB_RUN_ID'])
+          d = json.load(open('/tmp/runs.json'))
+          # 只删已结束的历史 run；进行中的（含当前 run）一律不动
+          rs = [r for r in d.get('workflow_runs', [])
+                if r.get('status') == 'completed' and r['id'] != cur]
+          rs.sort(key=lambda r: r.get('created_at', ''), reverse=True)
+          # KEEP 是「页面上总共留几条」，当前 run 占 1 条 → 历史只留 KEEP-1，
+          # 否则本轮跑完页面会变成 KEEP+1 条（参考仓库 r30 口径）
+          keep_history = max(0, KEEP - 1)
+          drop = rs[keep_history:]
+          for r in drop:
+              print('[run-cleanup] 删除旧 run #%s (%s)' % (r['run_number'], r['id']))
+              subprocess.run(['gh', 'api', '--method', 'DELETE',
+                              'repos/' + os.environ['GITHUB_REPOSITORY'] + '/actions/runs/' + str(r['id'])],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          print('[run-cleanup] 页面共保留 %d 条（含当前 run）：历史留 %d 条，删除 %d 条'
+                % (min(KEEP, keep_history + 1), min(keep_history, len(rs)), len(drop)))
+          PY
+
   build:
     name: 编译固件 · ${{ matrix.profile }}
     runs-on: ubuntu-24.04
@@ -1439,6 +1488,16 @@ jobs:
                 || V40_WARN="$V40_WARN workflow:缺核查段切仓库根"
               grep -qF 'cd "$BUILD_ROOT/openwrt" || exit 1' .github/workflows/build-ponwrt.yml 2>/dev/null \
                 || V40_WARN="$V40_WARN workflow:缺核查段恢复源码根"
+              # ★ v50：run 记录清理必须「每次编译都执行」（独立 job、无 needs/if）
+              # ⚠ 模式必须 anchored：检查命令本身也写在这个文件里，
+              #   裸 grep -qF 会命中自身 → 每次编译刷一条假 warning（v48 同款坑）。
+              grep -qE '^  run-cleanup:' .github/workflows/build-ponwrt.yml 2>/dev/null \
+                || V40_WARN="$V40_WARN workflow:缺每次执行的run-cleanup"
+              grep -qE '^  KEEP_WORKFLOW_RUNS:' .github/workflows/build-ponwrt.yml 2>/dev/null \
+                || V40_WARN="$V40_WARN env:缺KEEP_WORKFLOW_RUNS"
+              if grep -qE '^[[:space:]]+uses:[[:space:]]+Mattraks/delete-workflow-runs' .github/workflows/build-ponwrt.yml 2>/dev/null; then
+                V40_WARN="$V40_WARN workflow:旧条件式run清理残段仍在"
+              fi
               if [ -n "$V40_WARN" ]; then
                 echo "::warning::v40 核查有缺项:$V40_WARN（仅提示，不阻断编译）"
               else
@@ -2811,17 +2870,9 @@ jobs:
           rm -f sha256sums
           sha256sum "${RELEASE_FILES[@]}" > sha256sums
           echo "status=success" >> "$GITHUB_OUTPUT"
-      - name: 清理历史运行记录
-        # 默认停用：run 日志和 Artifact 是排查编译问题的唯一线索，
-        # 长期保留不影响 Release 体积。想启用把 env.CLEAN_WORKFLOW_RUNS 改成 'true'；
-        # v31 起启用后也只保留最近 5 次运行（与 KEEP_FW_RELEASES 口径一致）。
-        if: steps.compile.outputs.status == 'success' && env.CLEAN_WORKFLOW_RUNS == 'true'
-        uses: Mattraks/delete-workflow-runs@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          retain_days: 90
-          keep_minimum_runs: 5
-
+      # ★ v50：run 记录清理已移到独立 job run-cleanup（每次编译都执行），
+      #   不再挂 build 成功条件、不依赖第三方 action、不再有 retain_days 与
+      #   keep_minimum_runs 两套口径打架；此处不留残段。
       # ---------------------------------------------------------------
       # 2026-11-23：用户要求「下载页不要出现缓存文件」。
       # release_backup 已默认关闭，但历史上生成的 `cache-backup`（约 1.1 GB）

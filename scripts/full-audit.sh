@@ -100,6 +100,13 @@ case "$W" in
   *) warn '核查段 cwd 错配：仓库相对路径跑在源码根 → 每轮 3 条假 warning' ;;
 esac
 
+# ★ v50：run 记录清理每次编译都执行（独立 job、无 needs/if）
+W=$(cat .github/workflows/build-ponwrt.yml 2>/dev/null || :)
+case "$W" in
+  *'run-cleanup:'*'KEEP_WORKFLOW_RUNS'*) ok '每次编译都执行 run-cleanup（只留最近 5 次运行记录）' ;;
+  *) warn '缺每次执行的 run-cleanup：运行列表不会自动收敛到 5 条' ;;
+esac
+
 # YAML 粗检（不依赖 PyYAML）：缩进/制表符/重复顶层键
 YERR=0
 for f in .github/workflows/*.yml; do
