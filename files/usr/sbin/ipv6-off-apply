@@ -1,7 +1,7 @@
 #!/bin/sh
 # ================================================================
 # ipv6-off-apply —— IPv6 全关 + DHCP 租期 2h（幂等，可反复执行）
-# 仓库：gggbin2026/Actions-OpenWrt-AN758X  ·  v32 / 2026-12-05
+# 仓库：gggbin2026/Actions-OpenWrt-AN758X  ·  v41 / 2026-12-12（v32 建，v41 补全段扫描）
 #
 # 用户要求：「启用 IPv6 / IPv6 源路由 也都要关闭，凡是涉及到 IPv6
 #            都要关闭」「DHCP 服务时间修改为 2H」。
@@ -89,6 +89,22 @@ done
 # device / globals 等段里若被旧配置塞了 IPv6 字段，也扫一遍删掉
 for line in $(uci -q show network 2>/dev/null | sed -n 's/^\(network\.[^.]*\)\.\(ip6[a-zA-Z0-9_]*\)=.*/\1.\2/p'); do
 	u_del "$line"
+done
+
+# ---------------------------------------------------------------
+# ★ v41「不行就删除 IPv6」兜底：不管三个开关落在哪个段、段叫什么名字，
+#   只要 UCI 里**已经存在**这个键，就一律写成 0。
+#   为什么需要：LuCI 的 interfaces.js 在不同版本里把「启用 IPv6 /
+#   委派 IPv6 前缀 / IPv6 源路由」分别挂在 interface 段与 device 段；
+#   上面只遍历 `config interface` 段，旧 overlay 或新版 LuCI 在 device
+#   段写的 ipv6=1 / sourcefilter=1 会漏网 → 界面上仍打勾。
+#   只改**已存在的键**（不凭空建键、不污染 device 段），所以幂等且安全。
+#   内核层本来就是 CONFIG_IPV6 / CONFIG_KERNEL_IPV6 都 is not set ——
+#   IPv6 栈根本没编进来，这一步只是把 LuCI 通用渲染的复选框也按下去。
+# ---------------------------------------------------------------
+for line in $(uci -q show network 2>/dev/null \
+	| sed -n 's/^\(network\.[^.]*\)\.\(ipv6\|delegate\|sourcefilter\)=.*/\1.\2/p'); do
+	u_set "$line" '0'
 done
 
 # ---------------------------------------------------------------

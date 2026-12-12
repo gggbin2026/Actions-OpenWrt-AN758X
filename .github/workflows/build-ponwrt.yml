@@ -762,7 +762,7 @@ jobs:
           done
           if [ -n "$DUP_ON" ]; then
             echo "::error::插件去重校验失败，以下已剔除项又被启用:$DUP_ON"
-            echo "  v40：默认主题 MaoFan（四件套），Vantage 全组（主题/APP/中文包）与 ARGON 均已停用并进禁用名单；统计界面由 MaoFan 自带仪表盘接管；R3 采集器固化为低占用口径（10s/5min）"
+            echo "  v40：默认主题 MaoFan（四件套），Vantage 全组（主题/APP/中文包）与 ARGON 均已停用并进禁用名单；统计界面由 MaoFan 自带仪表盘接管；R3 采集器固化为低占用口径（10s/5min）；v41 IPv6 全段扫描 / rtp2httpd 持续兜底 / DSA 网口速率补丁 / 配置清单；v42 ttyd 终端持续复核"
             echo "  v33：igmpproxy 整组已移除（与 rtp2httpd 抢 IGMP 加入）；组播只留 omcproxy；DDNS 只留花生壳、代理只留 PassWall；FastNet + Homebox 并存"
             exit 1
           fi
@@ -1299,6 +1299,26 @@ jobs:
                 || V40_WARN="$V40_WARN miaplus:cron未做幂等(每分钟刷nft+日志)"
               [ -f tools/长期稳态_现机自查.sh ] 2>/dev/null \
                 || V40_WARN="$V40_WARN 缺长期稳态自查脚本"
+              # ★ v41：IPv6 全段扫描 / rtp2httpd 持续兜底 / DSA 速率补丁 / 配置清单
+              grep -qF 'MF_PORT_SPEED_FIX_V1' custom/maofan/snapshot-speed.uc 2>/dev/null \
+                || V40_WARN="$V40_WARN 缺DSA网口速率补丁片段"
+              grep -qF 'snapshot-speed.uc' diy-part1.sh 2>/dev/null \
+                || V40_WARN="$V40_WARN diy:未注入网口速率补丁"
+              grep -qF 'rtp2httpd.@rtp2httpd[0].disabled' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
+                || V40_WARN="$V40_WARN hotplug:缺rtp2httpd启动链持续兜底"
+              grep -qF 'ipv6\|delegate\|sourcefilter' files/usr/sbin/ipv6-off-apply 2>/dev/null \
+                || V40_WARN="$V40_WARN IPv6:缺全段开关扫描"
+              [ -f 配置清单.md ] 2>/dev/null \
+                || V40_WARN="$V40_WARN 缺配置清单文档"
+              # ★ v42：ttyd 网页终端持续复核（与 rtp2httpd 同构，不是防火墙问题）
+              grep -qF 'ttyd.@ttyd[0].interface' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
+                || V40_WARN="$V40_WARN hotplug:缺ttyd启动链持续兜底"
+              grep -qF 'FW_CH=1' files/etc/uci-defaults/99-zzz-services-boot 2>/dev/null \
+                || V40_WARN="$V40_WARN 出厂:缺ttyd_lan逐项补全+fw4重载"
+              grep -qF '是不是防火墙' tools/终端_现机修复.sh 2>/dev/null \
+                || V40_WARN="$V40_WARN 终端现机脚本:缺防火墙判定诊断"
+              grep -qF "option interface '@lan'" files/etc/config/ttyd 2>/dev/null \
+                || V40_WARN="$V40_WARN ttyd注释:缺官方默认绑定说明"
               if grep -qF 'ADD_VANTAGE=true' diy-part1.sh 2>/dev/null; then
                 V40_WARN="$V40_WARN diy:ADD_VANTAGE仍为true"
               fi

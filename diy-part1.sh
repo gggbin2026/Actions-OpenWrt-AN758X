@@ -760,6 +760,39 @@ if [ "$ADD_MAOFAN" = "true" ]; then
     || { echo "::error::maofan-data/Makefile 缺 rootfs 级 chmod（上游 install 段结构变了？）"; exit 1; }
   echo "✅ maofan-data/Makefile 安装阶段也强制 755（双保险）"
 
+  # ---------------------------------------------------------------
+  # ★ v41：物理接口协商速率补丁（AN7581 DSA 用户口不导出 sysfs speed）
+  #   upstream snapshot.uc 的 read_netdev_port() 只读
+  #   /sys/class/net/<dev>/{carrier,speed}，DSA lan1~lan4 上两者常缺失 →
+  #   前端「物理接口」只显示「已连接/未连接」，没有 2.5G/1G/100M 速率。
+  #   做法是**追加片段**（custom/maofan/snapshot-speed.uc），在
+  #   `let ports = collect_ports(...)` 之后原地用 ethtool 补 speed/up/duplex；
+  #   上游全文一个字节不覆盖，所以每次自动同步最新 tag 后仍生效。
+  #   config 里 ethtool-full=y 已编入，零新增依赖。
+  # ---------------------------------------------------------------
+  MF_SNAP="$PKG_DIR/maofan-data/root/usr/share/maofan/snapshot.uc"
+  MF_PATCH="$CUSTOM_DIR/maofan/snapshot-speed.uc"
+  if [ ! -f "$MF_PATCH" ]; then
+    echo "::error::缺静态补丁 $MF_PATCH（物理接口速率不会显示）"
+    exit 1
+  fi
+  grep -qF 'MF_PORT_SPEED_FIX_V1' "$MF_PATCH" \
+    || { echo "::error::$MF_PATCH 缺 marker MF_PORT_SPEED_FIX_V1"; exit 1; }
+  if ! grep -qF 'MF_PORT_SPEED_FIX_V1' "$MF_SNAP"; then
+    grep -qF 'let ports = collect_ports(' "$MF_SNAP" \
+      || { echo "::error::MaoFan $MF_TAG 的 snapshot.uc 结构变了（找不到 collect_ports 调用）"; exit 1; }
+    MF_SNAP_NEW="$(mktemp)"
+    awk -v f="$MF_PATCH" \
+      '{print; if ($0 ~ /^let ports = collect_ports\(/) { while ((getline line < f) > 0) print line; close(f) }}' \
+      "$MF_SNAP" > "$MF_SNAP_NEW" \
+      || { echo "::error::注入物理接口速率补丁失败"; exit 1; }
+    cat "$MF_SNAP_NEW" > "$MF_SNAP" || { echo "::error::回写 snapshot.uc 失败"; exit 1; }
+    rm -f "$MF_SNAP_NEW"
+  fi
+  grep -qF 'MF_PORT_SPEED_FIX_V1' "$MF_SNAP" \
+    || { echo "::error::snapshot.uc 缺物理接口速率补丁"; exit 1; }
+  echo "✅ 物理接口速率补丁已注入（ethtool 补读 DSA 口 speed/up/duplex，上游全文未覆盖）"
+
   # 绝不能残留 Vantage（两套 app 都注册 admin/dashboard，会抢首页）
   rm -rf "$PKG_DIR/luci-app-vantage" "$PKG_DIR/luci-theme-vantage" 2>/dev/null || true
   echo "✅ 已拷贝 MaoFan 四件套 $MF_TAG 到 $PKG_DIR/（Vantage 目录已清空）"

@@ -52,14 +52,35 @@ echo "  collector 进程  : $(ps w 2>/dev/null | grep '[c]ollector.uc' || echo '
 echo "  conntrack       : $(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || echo '?') / max $(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null || echo '?')"
 echo "  nf_conntrack_acct = $(cat /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null || echo '?')（1=采集器为单设备速率打开，属预期）"
 echo
-echo "---- 6) 日志（确认没有刷屏 / 反复 respawn）----"
+echo "---- 6) 物理接口协商速率（v41 补丁的数据源）----"
+echo "  MaoFan 的『物理接口』面板读 /sys/class/net/<dev>/speed；"
+echo "  AN7581 是 DSA，lan1~lan4 常不导出 → v41 起由 ethtool 补读。"
+ET="$(command -v ethtool || true)"
+[ -z "$ET" ] && for c in /usr/sbin/ethtool /usr/bin/ethtool /sbin/ethtool; do [ -x "$c" ] && ET="$c" && break; done
+if [ -n "$ET" ]; then
+  echo "  ethtool: $ET ✅"
+  for d in /sys/class/net/*; do
+    n="$(basename "$d")"
+    case "$n" in lo|br-*|*.*|pppoe*|phy*|wlan*|ra*|wl*|ifb*|sit*) continue ;; esac
+    sys="$(cat "$d/speed" 2>/dev/null || echo '-')"
+    out="$("$ET" "$n" 2>/dev/null | tr '\n' ' ')"
+    sp="$(printf '%s' "$out" | sed -n 's/.*Speed: \([0-9]*Mb\/s\).*/\1/p')"
+    lk="$(printf '%s' "$out" | sed -n 's/.*Link detected: \([a-z]*\).*/\1/p')"
+    echo "    $n  sysfs_speed=$sys  ethtool=${sp:-无}  link=${lk:-无}"
+  done
+  echo "  判读：ethtool 有 2500Mb/s / 1000Mb/s 而 sysfs=- → v41 补丁正是补这个缺口"
+else
+  echo "  ⚠ 没找到 ethtool：需重编 v41（config 里 ethtool-full=y）才有速率显示兜底"
+fi
+echo
+echo "---- 7) 日志（确认没有刷屏 / 反复 respawn）----"
 echo "  [maofan 最近 6 条]"; logread -e maofan 2>/dev/null | tail -6 | sed 's/^/    /'
 echo "  [miaplus 最近 3 条]（R3 后应只有跨时间段才新增，不该每分钟一条）"
 logread -e miaplus 2>/dev/null | tail -3 | sed 's/^/    /'
 echo "  [OOM / 重启痕迹]"; logread 2>/dev/null | grep -iE 'out of memory|oom-kill|kernel panic|segfault' | tail -5 | sed 's/^/    /' \
   || echo "    无"
 echo
-echo "---- 7) 结论提示 ----"
+echo "---- 8) 结论提示 ----"
 echo "  对比第 7 天：available 不掉、/tmp 不涨、loadavg 平稳、采集器 1 个进程"
 echo "             → 达标。任一持续恶化，把两次输出一起发来定位。"
 echo "  想再省一点（可选，会牺牲功能，默认不改）："

@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-# 终端_现机修复.sh —— v35 · 已刷机不用重编，SSH 整段粘贴
+# 终端_现机修复.sh —— v42 · 已刷机不用重编，SSH 整段粘贴
 #   修 LuCI「系统 → 终端 / Terminal」打开提示「无法连接」
 #
 # 拉 openwrt/packages ttyd.init 与 openwrt/luci term.js 核对过链路：
@@ -9,8 +9,17 @@
 #   · term.js: iframe.src = 'http://' + window.location.hostname + ':' + port
 #   两者对不上就「无法连接」；官方默认 option interface '@lan' 是常见诱因。
 #
-# 本脚本：诊断 → 写全 UCI → 删 interface 绑定（监听 0.0.0.0:7681）
-#         → 防火墙只放行 LAN → enable + restart → 验证
+# ★ v42 用户又反馈「还是连接失败，是不是防火墙」——**不是防火墙**：
+#   全仓实读 firewall.ttyd_lan 是 ACCEPT 放行规则，fw4 的 zone lan
+#   默认 input=ACCEPT，multicast-allow.nft 是 policy accept 只放组播，
+#   rogue-dhcp.nft 只 drop udp 67→68；没有任何 REJECT/DROP 碰 7681。
+#   真因与 rtp2httpd 同构：v35 的修复全写在只跑一次的 uci-defaults 里，
+#   保留配置升级 / 旧 overlay 把官方默认 `option interface '@lan'` 带回来
+#   → ttyd 只监听 br-lan 的 IP，而 term.js 用 window.location.hostname
+#   拼 iframe → 对不上就「无法连接」。v42 已把这个兜底放进 hotplug 目录扫描。
+#
+# 本脚本：诊断（含防火墙判定）→ 写全 UCI → 删 interface 绑定
+#         → 防火墙规则逐项补全 + reload → enable + restart → 验证
 # 不 reload network、不断 SSH、不改系统其它服务；幂等，可反复跑。
 # ============================================================================
 
@@ -36,6 +45,21 @@ I="$(uci -q get ttyd.@ttyd[0].interface 2>/dev/null || echo '(无)')"
 echo "  interface= $I"
 [ "$I" != "(无)" ] && echo "    ⚠ 绑了接口：ttyd 只监听该接口的 IP；若浏览器地址栏里的 hostname 不是它，iframe 必然连不上"
 echo "  credential = $(uci -q get ttyd.@ttyd[0].credential 2>/dev/null || echo '(无)')"
+echo "  ssl        = $(uci -q get ttyd.@ttyd[0].ssl 2>/dev/null || echo '(未设=0)')"
+echo "  url_override = $(uci -q get ttyd.@ttyd[0].url_override 2>/dev/null || echo '(无)')"
+echo "--- ★ 是不是防火墙？（本段给出确定结论）---"
+echo "  firewall.ttyd_lan : $(uci -q get firewall.ttyd_lan 2>/dev/null || echo '(不存在)')"
+uci show firewall.ttyd_lan 2>/dev/null | sed 's/^/    /'
+echo "  zone lan 的 input : $(uci -q get firewall.@zone[0].input 2>/dev/null || echo '(读不到)')  ← 默认 ACCEPT，本来就不拦本机 7681"
+echo "  nft 里碰 7681 的规则（7681=0x1E01，nft 通常写 7681）："
+if command -v nft >/dev/null 2>&1; then
+  nft list ruleset 2>/dev/null | grep -iE '7681|ttyd' | sed 's/^/    /' || echo "    （无匹配；放行规则也未必逐条列出）"
+else
+  echo "    nft 命令不可用，跳过"
+fi
+echo "  → 结论：firewall.ttyd_lan 是 **ACCEPT 放行**，全仓没有任何"
+echo "    REJECT/DROP 碰 7681；再加放行规则治不了「无法连接」。"
+echo "    真正要对的是 interface 绑定 + uci-defaults 只跑一次。"
 echo "--- uhttpd 是否开了 HTTPS（mixed content 会拦 iframe）---"
 echo "  listen_http  = $(uci -q get uhttpd.main.listen_http 2>/dev/null || echo '(默认)')"
 echo "  listen_https = $(uci -q get uhttpd.main.listen_https 2>/dev/null || echo '(未设=未开)')"
@@ -64,17 +88,26 @@ echo
 
 echo "==================== 3) 防火墙：只放行 LAN → 本机 7681 ===================="
 # 监听 0.0.0.0 后靠防火墙兜安全；WAN zone 的 input 默认 REJECT，不额外放行
-if ! uci -q get firewall.ttyd_lan >/dev/null 2>&1; then
-  uci -q set firewall.ttyd_lan=rule
-  uci -q set firewall.ttyd_lan.name='Allow-ttyd-from-LAN'
-  uci -q set firewall.ttyd_lan.src='lan'
-  uci -q set firewall.ttyd_lan.proto='tcp'
-  uci -q set firewall.ttyd_lan.dest_port='7681'
-  uci -q set firewall.ttyd_lan.target='ACCEPT'
+# ★ v42：逐项幂等补全，不再「段存在就整个跳过」（残缺字段不会补）
+FW_CH=0
+fw_fix() {
+  _c="$(uci -q get "$1" 2>/dev/null || true)"
+  [ "$_c" != "$2" ] || return 0
+  uci -q set "$1=$2" 2>/dev/null || return 0
+  FW_CH=1
+}
+[ -n "$(uci -q get firewall.ttyd_lan 2>/dev/null)" ] \
+  || { uci -q set firewall.ttyd_lan=rule; FW_CH=1; }
+fw_fix firewall.ttyd_lan.name      'Allow-ttyd-from-LAN'
+fw_fix firewall.ttyd_lan.src       'lan'
+fw_fix firewall.ttyd_lan.proto     'tcp'
+fw_fix firewall.ttyd_lan.dest_port '7681'
+fw_fix firewall.ttyd_lan.target    'ACCEPT'
+if [ "$FW_CH" = 1 ]; then
   uci -q commit firewall
-  echo "  ✅ 已建 firewall.ttyd_lan"
+  echo "  ✅ firewall.ttyd_lan 已逐项补齐（残缺字段也补上）"
 else
-  echo "  ✅ firewall.ttyd_lan 已存在，不重复建"
+  echo "  ✅ firewall.ttyd_lan 五项本来就齐，无需写入"
 fi
 uci show firewall.ttyd_lan 2>/dev/null | sed 's/^/    /'
 echo
@@ -111,10 +144,14 @@ echo "     并在 config 里写 ssl=1（term.js 会据此拼 https://）。"
 echo "  ② 浏览器地址栏的 hostname 必须是路由器真实 IP（别用域名 / 旧 IP）。"
 echo "     term.js 直接拿 window.location.hostname 拼 :7681，不跟随重定向。"
 echo "  ③ 浏览器开无痕窗口 / Ctrl+F5：LuCI 缓存过旧 term.js。"
-echo "  ④ logread -e ttyd | tail -30  把真正的报错贴回来。"
-echo "  ⑤ 若 /bin/login 立刻退出：/etc/init.d/ttyd restart 后看"
+echo "  ④ 官方 term.js 支持 ssl=1（拼 https://）与 url_override（直接指定 iframe URL）。"
+echo "     若确实走 https，可 `uci set ttyd.@ttyd[0].url_override='https://<地址>:7681'`；"
+echo "     但本固件 uhttpd 没开 https，正常用 http 即可，别乱加。"
+echo "  ⑤ logread -e ttyd | tail -30  把真正的报错贴回来。"
+echo "  ⑥ 若 /bin/login 立刻退出：/etc/init.d/ttyd restart 后看"
 echo "     ubus call service list '{\"name\":\"ttyd\"}' 里 respawn 是否反复。"
 echo
-echo "  ⚠ 本脚本改的是运行期 UCI，重刷固件会丢；v35 包里"
-echo "     files/etc/config/ttyd + 99-zzz-services-boot 已做编译期固化。"
+echo "  ⚠ 本脚本改的是运行期 UCI，重刷固件会丢；v42 包里"
+echo "     files/etc/config/ttyd + 99-zzz-services-boot + hotplug.d/net/98-factory-defaults"
+echo "     三层已做编译期固化（hotplug 是目录扫描，保留配置升级也拦不住）。"
 exit 0

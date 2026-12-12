@@ -138,6 +138,48 @@ publish。`profile=all` **已停用**，选了会直接在配置校验处 `::err
 旧固件会打印官方一键安装命令（apk 兼容）可先预览，但要**彻底去掉 Vantage
 并固化进固件**，还是得刷 v40 编译出的固件。刷完 Ctrl+F5 / 无痕窗口。
 
+#### v42：网页终端「还是连接失败」——不是防火墙
+
+用户再反馈「终端网页还是提示连接失败，是不是防火墙的问题」。**结论：不是。**
+全仓实读 `firewall.ttyd_lan` 是 `src=lan / proto=tcp / dest_port=7681 / target=ACCEPT`
+的**放行**规则；fw4 的 `zone lan` 默认 `input=ACCEPT` 本来就不拦本机 7681；
+`multicast-allow.nft` 是 `policy accept` 只放组播，`rogue-dhcp.nft` 只 drop udp 67→68，
+没有任何 `REJECT`/`DROP` 碰 7681 —— 再加放行规则治不了这个症状。
+
+真因与 v41 的 rtp2httpd **完全同构**：v35 把「删 `option interface` 绑定 /
+`enable=1` / `port=7681` / `command` / enable+restart」全写在只跑一次的
+uci-defaults（`99-zzz-services-boot`）里。保留配置升级或旧 overlay 把官方
+`ttyd.config` 的 `option interface '@lan'` 带回来 → `ttyd.init` 的
+`${interface:+-i $interface}` 让 ttyd 只监听 br-lan 的 IP，而官方 `term.js` 是
+`iframe.src='http://'+window.location.hostname+':'+port`，hostname 对不上必然失败。
+v41 加了目录扫描兜底**却漏了 ttyd**，v42 补上。
+
+同修两处编译期缺陷：① `firewall.ttyd_lan` 改为**逐项幂等补全**（原「段存在就整个跳过」
+不补残缺字段，与 br-iptv 同款坑）；② 规则写进 UCI 后补 `fw4 reload`（原来只躺在
+`/etc/config/firewall`，根本没进 nftables —— 现机脚本有 reload 所以现机能修、编译期不行）。
+`hotplug.d/net/98-factory-defaults` 新增 ttyd 启动链持续复核：值不对才写、写了才 restart、
+配置对但进程缺失补 start、正常固件零写入零重启零 reload。现机脚本
+`tools/终端_现机修复.sh` 新增「是不是防火墙」确定性诊断段与 `ssl`/`url_override` 备查项。
+
+#### v41：IPv6 全段扫描 / rtp2httpd 持续兜底 / 网口速率 / 配置清单
+
+新增 **`配置清单.md`**：两台机型、编译参数、出厂默认全表、刷机口径、刷完逐条核验命令、
+`tools/` 现机脚本速查、包命名规范 —— 一份可反复使用的固定口径，编译前替换、刷完核对都看它。
+详细修复历史仍只在 `固件修复与配置总览.md`。
+
+v41 四处实修：① `ipv6-off-apply` 补「`uci show network` 里**任何段**已存在的
+`ipv6`/`delegate`/`sourcefilter` 一律写 0」，挡住新版 LuCI 把控件挂到 device 段；
+② `hotplug.d/net/98-factory-defaults` 补 **rtp2httpd 启动链持续复核**（原来 `disabled=0`/
+删 `option verbose`/`enable+restart` 全写在只跑一次的 uci-defaults 里，保留配置升级或 LuCI
+点过停用就永久 `active with no instances`）；③ `custom/maofan/snapshot-speed.uc` 追加补丁，
+DSA 口 sysfs 无 `speed` 时用已编入的 `ethtool-full` 补 `Speed/Link detected/Duplex`，
+让 MaoFan「物理接口」面板显示 2.5G/1G/100M 协商速率（**不覆盖上游全文**，随自动同步最新
+tag 一起生效）；④ 现机脚本 `出厂默认_现机修复.sh` / `长期稳态_现机自查.sh` 同步补齐。
+
+⚠ 内核 `CONFIG_IPV6` / `CONFIG_KERNEL_IPV6` 两份 config 本来就是 `is not set` —— IPv6 栈
+**根本没编进来**；界面上那几个复选框是 LuCI 通用渲染，v41 做的是把 UCI 值按下去并持续复核，
+不是「再删一次 IPv6」。
+
 #### R3：低内存 / 低 CPU / 长时间不卡不死
 
 把「用时占用低、长期不卡」当验收口径重查了一遍。**上游 `collector.uc` 默认

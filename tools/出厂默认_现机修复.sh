@@ -7,6 +7,7 @@
 #   ② pon0.2208 / pon0.3801 → br-iptv 桥 → network.iptv(device=br-iptv)
 #      逐项幂等补全（旧脚本漏建桥 / 被 sysfs 门控跳过的都补回来）
 #   ③ 清 LuCI 缓存，让「网络 → 接口 / 设备」里立刻能看到新段
+#   ④ v41：rtp2httpd 启动链持续修复（disabled=1 / option verbose / listen）
 #
 # ★ 为什么刷了新固件还是没生效（真因，不是文件漏传）：
 #   uci-defaults 只在首次开机跑一次；sysupgrade 勾「保留配置」时旧
@@ -123,6 +124,42 @@ rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || :
 echo "  ✅ 已清（浏览器请 Ctrl+F5 或无痕窗口）"
 echo
 echo "======== 完成：浏览器刷新后核对 ========"
+echo
+echo "======== 4) rtp2httpd 启动链（v41：'active with no instances' 根因）========"
+if [ -f /etc/config/rtp2httpd ] && [ -x /etc/init.d/rtp2httpd ]; then
+  CH=0
+  echo "  修复前: disabled=$(uci -q get rtp2httpd.@rtp2httpd[0].disabled 2>/dev/null || echo '?') listen=$(uci -q get rtp2httpd.@rtp2httpd[0].listen 2>/dev/null || echo '?')"
+  [ "$(uci -q get rtp2httpd.@rtp2httpd[0].disabled 2>/dev/null)" = "0" ] \
+    || { uci -q set rtp2httpd.@rtp2httpd[0].disabled='0'; CH=1; }
+  # option verbose → init.d 拼 "--verbose <值>" → getopt '?'(63) → Unknown option
+  if uci -q get rtp2httpd.@rtp2httpd[0].verbose >/dev/null 2>&1; then
+    uci -q delete rtp2httpd.@rtp2httpd[0].verbose; CH=1; echo "  ✅ 删 option verbose"
+  fi
+  if uci -q get rtp2httpd.@rtp2httpd[0].port >/dev/null 2>&1; then
+    uci -q delete rtp2httpd.@rtp2httpd[0].port; CH=1; echo "  ✅ 删遗留 option port(5140)"
+  fi
+  if [ "$(uci -q get rtp2httpd.@rtp2httpd[0].listen 2>/dev/null)" != "4022" ]; then
+    uci -q delete rtp2httpd.@rtp2httpd[0].listen 2>/dev/null || :
+    uci -q add_list rtp2httpd.@rtp2httpd[0].listen='4022'; CH=1; echo "  ✅ listen 归一为 4022"
+  fi
+  if [ -z "$(uci -q get rtp2httpd.@rtp2httpd[0].upstream_interface 2>/dev/null)" ]; then
+    uci -q set rtp2httpd.@rtp2httpd[0].upstream_interface='br-iptv'
+    CH=1; echo "  ✅ 补 upstream_interface=br-iptv"
+  fi
+  F="$(uci -q get rtp2httpd.@rtp2httpd[0].fcc_listen_port_range 2>/dev/null || true)"
+  case "$F" in ''|*[!0-9-]*) uci -q set rtp2httpd.@rtp2httpd[0].fcc_listen_port_range='40000-40100'; CH=1; echo "  ✅ 补 FCC UDP 池 40000-40100" ;; esac
+  [ "$CH" = 1 ] && { uci -q commit rtp2httpd; echo "  ✅ 已提交"; } || echo "  ✅ 配置本来就对，无需写入"
+  /etc/init.d/rtp2httpd enable  >/dev/null 2>&1 || :
+  /etc/init.d/rtp2httpd restart >/dev/null 2>&1 || :
+  sleep 1
+  echo "  进程: $(ps w 2>/dev/null | grep '[r]tp2httpd --' || echo '⚠ 未命中，看 logread -e rtp2httpd')"
+  echo "  监听: $(grep -iE ':(0FB6|1414) ' /proc/net/tcp* 2>/dev/null | head -2 || echo '（0FB6=4022；无输出即没监听）')"
+  echo "  ✅ 已 enable + restart（HTTP 仅 :4022）"
+else
+  echo "  ❌ rtp2httpd 未编入本固件，需要重编"
+fi
+
+echo
 echo "  网络 → 接口：应看到 IPTV 接口，设备 = br-iptv，协议 = 不配置协议"
 echo "  网络 → 接口 → 设备：应看到 br-iptv 桥，端口 pon0.2208 + pon0.3801"
 echo "  接口 → 高级设置：启用 IPv6 / 委派 IPv6 前缀 / IPv6 源路由 三个都不勾"

@@ -155,17 +155,34 @@ if [ -x /etc/init.d/ttyd ] && [ -f /etc/config/ttyd ]; then
   uci -q delete ttyd.@ttyd[0].credential 2>/dev/null || true
   uci -q commit ttyd
 
-  if ! uci -q get firewall.ttyd_lan >/dev/null 2>&1; then
-    uci -q batch <<'UCI'
-set firewall.ttyd_lan=rule
-set firewall.ttyd_lan.name='Allow-ttyd-from-LAN'
-set firewall.ttyd_lan.src='lan'
-set firewall.ttyd_lan.proto='tcp'
-set firewall.ttyd_lan.dest_port='7681'
-set firewall.ttyd_lan.target='ACCEPT'
-commit firewall
-UCI
-    log "ttyd：已建 firewall.ttyd_lan（仅 LAN → 本机 TCP 7681）"
+  # ★ v42：规则逐项幂等补全，不再「段存在就整个跳过」（旧写法遇到
+  #   旧 overlay 里残缺的 firewall.ttyd_lan 不会补字段，与 br-iptv 同款坑）。
+  #   且写完 UCI 必须 reload 一次，否则规则只躺在 /etc/config/firewall，
+  #   根本没进 nftables —— 现机脚本有 fw4 reload、这里没有，是编译期缺陷。
+  #   注意：这条是 **ACCEPT 放行**规则，不是「连接失败」的原因；
+  #   fw4 的 zone lan 默认 input=ACCEPT，本来就不拦本机 7681。
+  FW_CH=0
+  fw_fix() {
+    _c="$(uci -q get "$1" 2>/dev/null || true)"
+    [ "$_c" != "$2" ] || return 0
+    uci -q set "$1=$2" 2>/dev/null || return 0
+    FW_CH=1
+  }
+  [ -n "$(uci -q get firewall.ttyd_lan 2>/dev/null)" ] \
+    || { uci -q set firewall.ttyd_lan=rule 2>/dev/null || true; FW_CH=1; }
+  fw_fix firewall.ttyd_lan.name      'Allow-ttyd-from-LAN'
+  fw_fix firewall.ttyd_lan.src       'lan'
+  fw_fix firewall.ttyd_lan.proto     'tcp'
+  fw_fix firewall.ttyd_lan.dest_port '7681'
+  fw_fix firewall.ttyd_lan.target    'ACCEPT'
+  if [ "$FW_CH" = 1 ]; then
+    uci -q commit firewall 2>/dev/null || true
+    if command -v fw4 >/dev/null 2>&1; then
+      fw4 reload >/dev/null 2>&1 || true
+    else
+      /etc/init.d/firewall restart >/dev/null 2>&1 || true
+    fi
+    log "ttyd：firewall.ttyd_lan 已补齐并重载防火墙（仅 LAN → 本机 TCP 7681）"
   fi
   /etc/init.d/ttyd enable  >/dev/null 2>&1 || true
   /etc/init.d/ttyd restart >/dev/null 2>&1 || true
