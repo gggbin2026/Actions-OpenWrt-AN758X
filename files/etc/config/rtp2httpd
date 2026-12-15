@@ -60,6 +60,13 @@ config rtp2httpd
 	# FCC 快速换台：本地 UDP 客户端 socket 端口池（非 HTTP 监听，不占 4022）
 	# 留空 = 随机端口（上游默认，FCC 一样可用）；固定后便于放行/NAT 转发
 	option fcc_listen_port_range '40000-40100'
+	# v52：官方唯一的组播续订旋钮（init.d → --mcast-rejoin-interval）
+	# 官方推荐 30-120s（小于典型交换机 260s 超时）。作用：周期性发 raw IGMP
+	# Report 维持 MDB 成员关系，专治「snooping 开了但上游无 Query → 看两分钟断流」。
+	# ⚠ 只对「本来能收到数据、后来老化」有效；对「从第一秒就完全收不到组播包」
+	#   无效（上游 AI 诊断文档明写：单纯延长/续订不能修复完全缺席的投递）。
+	#   那种情况看 tools/IPTV_只读核查.sh 第 7 节分层判读（接口/加组/防火墙/PPE/OLT）。
+	option mcast_rejoin_interval '60'
 	# 按运营商实际情况填写（v34 出厂由 99-zz-iptv-vlan 在为空时补 br-iptv）：
 	# option upstream_interface 'br-iptv'
 	# 高级模式可分别指定（advanced_interface_settings=1）：

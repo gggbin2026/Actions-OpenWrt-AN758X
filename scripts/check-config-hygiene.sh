@@ -115,6 +115,65 @@ case "$W" in
   *) warn '缺每次执行的 run-cleanup：Actions 运行列表会越堆越多' ;;
 esac
 
+
+# ★ v51 已验证不可动基准（内容级机检，防改错/防误删）
+#   只查文件存在不够：补丁内容被改坏、注入段被删、job 结构被改都会让
+#   「终端修好了 / 每次只留 5 条」悄悄回退，而路径检查仍全绿。
+PATCH=custom/ttyd/100-run-libuv-loop-directly-for-lws-5.1.patch
+DIY=diy-part1.sh
+W=$(cat .github/workflows/build-ponwrt.yml 2>/dev/null || :)
+[ -f "$PATCH" ] && grep -qF 'uv_run(server->loop, UV_RUN_DEFAULT)' "$PATCH" \
+  && ok '终端基准：ttyd 兼容补丁内容含 uv_run(server->loop, UV_RUN_DEFAULT)' \
+  || warn '终端基准：ttyd 兼容补丁内容被改错/删除（网页终端会回到连接被拒）'
+[ -f "$DIY" ] && grep -qF 'TTYD_PATCH="$CUSTOM_DIR/ttyd/' "$DIY" \
+  && ok '终端基准：diy-part1.sh 的注入段在位（immortalwrt feed 吃不到上游修复）' \
+  || warn '终端基准：diy-part1.sh 注入段被删（补丁不会打进源码）'
+if printf '%s\n' "$W" | grep -qE '^  KEEP_WORKFLOW_RUNS: .5.' \
+   && printf '%s\n' "$W" | grep -qE '^  KEEP_FW_RELEASES: .5.' \
+   && printf '%s\n' "$W" | grep -qE '^[[:space:]]+- name: 只保留最近 5 次固件发布'; then
+  ok '每次删除基准：run 留 5 / Release 留 5 的开关与发布清理 step 全在'
+else
+  warn '每次删除基准：KEEP 开关或「只保留最近 5 次固件发布」step 被改错/删除'
+fi
+case "$W" in
+  *'actions: write'*) ok '每次删除基准：permissions actions:write 在位（DELETE 旧 run 需要）' ;;
+  *) warn '每次删除基准：缺 actions:write，删旧 run 会无权限' ;;
+esac
+
+
+# ★ v52 组播稳态基准（内容级机检）
+#   "Multicast: No data received for 1 seconds" 是上游硬编码 1 秒超时的症状，
+#   仓库侧能做的是把官方续订旋钮与 br-iptv 上游端口 mrouter 做实，
+#   并靠 IPTV_只读核查.sh 第 7 节一次定位，而不是加日志/关防火墙掩盖。
+CFG=files/etc/config/rtp2httpd
+BR=files/etc/hotplug.d/net/99-bridge-multicast
+HP=files/etc/hotplug.d/net/98-factory-defaults
+[ -f "$CFG" ] && grep -qF "option mcast_rejoin_interval '60'" "$CFG" \
+  && ok '组播基准：官方续订旋钮 mcast_rejoin_interval=60 已在出厂配置' \
+  || warn '组播基准：缺 mcast_rejoin_interval=60（snooping 成员老化会两分钟断流）'
+[ -f "$BR" ] && grep -qF 'br-iptv:*.*' "$BR" \
+  && ok '组播基准：br-iptv 上游 VLAN 端口固定 mrouter=2（组播能进桥）' \
+  || warn '组播基准：br-iptv 上游端口未固定 mrouter=2（上游组播会被 snooping 丢弃）'
+[ -f "$HP" ] && grep -qF 'mcast_rejoin_interval' "$HP" \
+  && ok '组播基准：hotplug 在键缺失时补 60，且不覆盖用户自定义' \
+  || warn '组播基准：hotplug 缺续订键补齐（保留配置升级后会退回 0）'
+[ -f tools/IPTV_只读核查.sh ] && grep -qF '7) 组播无数据' tools/IPTV_只读核查.sh \
+  && ok '组播基准：只读核查第 7 节六层判读在位（不新增日志/文件）' \
+  || warn '组播基准：缺第 7 节分层判读'
+
+
+# ★ v53 EPG 链基准（内容级机检）
+#   "EPG fetch failed (exit code 22)" 来自 M3U 头 x-tvg-url 的占位示例域名，
+#   与组播无数据是两条独立链。仓库侧只做判读与治理口径，不改上游 C 源码。
+[ -f tools/IPTV_只读核查.sh ] && grep -qF '8) EPG 链' tools/IPTV_只读核查.sh \
+  && ok 'EPG 基准：只读核查第 8 节独立判读在位（M3U 头 / 占位域名 / 现机修法）' \
+  || warn 'EPG 基准：缺第 8 节判读（两类 ERROR 会被混为一谈反复试）'
+if grep -rqF 'example.com/epg' files/ custom/ 2>/dev/null; then
+  warn 'EPG 基准：files/ 或 custom/ 里写死了占位 EPG 地址（会编进固件）'
+else
+  ok 'EPG 基准：编译进固件的文件里没有写死占位 EPG 地址'
+fi
+
 # ---- 6) 高频路径日志门控（清单第 3 节）---------------------------------
 # 只查「会被反复触发」的路径：hotplug 目录扫描 + hotplug/cron 调用的库。
 # uci-defaults 只跑一次、init.d 只在 start/stop 写，不属高频，不误报。

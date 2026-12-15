@@ -192,6 +192,13 @@ if [ -f /etc/config/rtp2httpd ] && [ -x /etc/init.d/rtp2httpd ]; then
     uci -q set rtp2httpd.@rtp2httpd[0].upstream_interface='br-iptv' 2>/dev/null || :
     R2H=1
   fi
+  # ★ v52：组播续订间隔只在**键缺失**时补 60（用户自定义值一律保留）。
+  #   对应官方 --mcast-rejoin-interval，专治 snooping 成员老化类断流；
+  #   不新增日志、不新增进程，值没变就零写入。
+  [ -n "$(uci -q get rtp2httpd.@rtp2httpd[0].mcast_rejoin_interval 2>/dev/null)" ] || {
+    uci -q set rtp2httpd.@rtp2httpd[0].mcast_rejoin_interval='60' 2>/dev/null || :
+    R2H=1
+  }
   # FCC 本地 UDP 端口池：为空或非法才补默认（合法自定义原样保留，v22 口径）
   _F="$(uci -q get rtp2httpd.@rtp2httpd[0].fcc_listen_port_range 2>/dev/null || true)"
   case "$_F" in

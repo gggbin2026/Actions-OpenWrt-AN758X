@@ -87,7 +87,17 @@ for _brdir in "$ROOT"/*/bridge; do
     _pn="$(basename "$_port")"
     PORTS=$((PORTS + 1))
 
-    setw "$_port/multicast_router" "$MROUTER"
+    # ★ v52：IPTV 桥的上游 802.1Q 端口必须固定 mrouter=2，不能靠自动检测(1)。
+    #   br-iptv 是纯二层 proto none 桥，上游 OLT/光猫不发 IGMP Query 时，
+    #   pon0.2208 / pon0.3801 不会被识别成 mrouter 口 → snooping 把从上游进来
+    #   的组播流直接丢掉，rtp2httpd 加组成功却一个包都收不到，正好表现为
+    #   "Multicast: No data received for 1 seconds, closing subscribers" 每秒刷屏。
+    #   只作用于 br-iptv 的端口；br-lan 等其它桥仍按 MROUTER(默认1) 精确转发，
+    #   不会把高码率 IPTV 泛洪到 LAN/WiFi，也不新增任何常驻进程或日志。
+    case "$_br:$_pn" in
+      br-iptv:*.*|br-iptv:pon0*|br-iptv:eth*.*) setw "$_port/multicast_router" 2 ;;
+      *) setw "$_port/multicast_router" "$MROUTER" ;;
+    esac
     setw "$_port/multicast_fast_leave" 1
 
     # 无线端口：WiFi 组播走最低速率且易丢，转单播更稳
@@ -101,5 +111,5 @@ for _brdir in "$ROOT"/*/bridge; do
   done
 done
 
-log "完成：$BRIDGES 个桥 / $PORTS 个端口（MROUTER=$MROUTER QUERIER=1 STP=0）"
+log "完成：$BRIDGES 个桥 / $PORTS 个端口（MROUTER=$MROUTER QUERIER=1 STP=0；br-iptv 上游端口固定 2）"
 exit 0

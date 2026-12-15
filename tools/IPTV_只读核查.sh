@@ -4,6 +4,8 @@
 #   ① rtp2httpd 为什么起不来？是 5140 / 4022 被占或被防火墙禁了吗？
 #   ② IGMP Snooping 开了，multicast_querier 到底开没开？
 #   ③ 组播上游有没有被 igmpproxy / 硬件卸载搅乱？
+#   ⑦ v52：No data received for 1 seconds 的六层判读（接口/加组/桥/防火墙/PPE/M3U）
+#   ⑧ v53：EPG fetch failed (exit 22) 的独立判读（M3U 头 x-tvg-url / 占位域名）
 #
 # 不写任何 UCI、不 reload 任何服务、不断网。SSH 整段粘贴即可。
 # 依赖：/proc 与 sysfs（不依赖 ss / netstat / file / ip-full，现机缺这些也能跑）。
@@ -138,5 +140,128 @@ echo "  在路由器上自己取：wget -qO- http://172.100.10.254/tjcnc.m3u | h
 echo "  ⚠ 另注意：LAN 不是出厂的 192.168.1.1。刷 v34 若不勾「保留配置」会被"
 echo "    99-z-custom-defaults 改回 192.168.1.1，届时 .254 的 M3U 和你自己都连不上。"
 echo
+echo "==================== 7) 组播无数据：No data received for 1 seconds ===================="
+echo "  先定性：这条 ERROR 是**症状，不是根因，也不是仓库 bug**。"
+echo "    rtp2httpd 3.17.2 的 src/stream.h:15 把 MCAST_TIMEOUT_SEC 硬编码为 1，"
+echo "    src/multicast.c:1074 每秒 tick 检查 last_data_time，1 秒没数据就"
+echo "    LOG_ERROR + source->failed=1 关掉该组的所有订阅者；客户端接着重连，"
+echo "    于是每秒一条刷屏。上游 AI 诊断文档明确：单纯延长超时/续订不能修复"
+echo "    完全收不到包。所以不要靠改 verbosity 或加防火墙规则'消日志'。"
+echo
+echo "  --- (a) 官方续订旋钮（只对 MDB 老化类断流有效）---"
+echo "    mcast_rejoin_interval = $(uci -q get rtp2httpd.@rtp2httpd[0].mcast_rejoin_interval 2>/dev/null || echo '❌ 未设（默认 0 禁用）→ v52 出厂应为 60')"
+echo "    → init.d 会拼 --mcast-rejoin-interval；官方推荐 30-120s（<260s 交换机超时）。"
+echo
+echo "  --- (b) 上游接口 / 加组证据（最关键的两项）---"
+UPI="$(uci -q get rtp2httpd.@rtp2httpd[0].upstream_interface 2>/dev/null || echo '(未设)')"
+echo "    upstream_interface = $UPI"
+[ -d "/sys/class/net/$UPI" ] && echo "      接口存在 operstate=$(cat /sys/class/net/$UPI/operstate 2>/dev/null)" \
+  || echo "      ❌ 接口不存在 → if_nametoindex 会失败，日志会有 'interface does not exist'"
+echo "    /proc/net/igmp（内核实际加的组；有频道在播时应出现 224./239. 开头的组）:"
+if [ -r /proc/net/igmp ]; then sed 's/^/      /' /proc/net/igmp; else echo "      不可读"; fi
+echo "    → 有组但无数据：流没进桥/被 snooping 或 PPE 吃掉，看 (c)(d)(e)。"
+echo "    → 连组都没有：客户端请求的 URL/频道地址不对，或 ifname 解析失败。"
+echo
+echo "  --- (c) 桥 snooping / 上游端口 mrouter（v52 修复点）---"
+for b in /sys/class/net/br-iptv/bridge /sys/class/net/br-lan/bridge; do
+  [ -d "$b" ] || continue
+  br="$(basename "$(dirname "$b")")"
+  echo "    桥 $br: snooping=$(cat "$b/multicast_snooping" 2>/dev/null) querier=$(cat "$b/multicast_querier" 2>/dev/null) 自身mrouter=$(cat "$b/multicast_router" 2>/dev/null) stp=$(cat "$b/stp_state" 2>/dev/null)"
+  for q in /sys/class/net/$br/brif/*; do
+    [ -d "$q" ] || continue
+    echo "      端口 $(basename "$q"): mrouter=$(cat "$q/multicast_router" 2>/dev/null) fast_leave=$(cat "$q/multicast_fast_leave" 2>/dev/null) carrier=$(cat "$q/../$(basename "$q")/carrier" 2>/dev/null || echo '?')"
+  done
+done
+echo "    → br-iptv 的 pon0.* 端口 mrouter 必须是 2（永远接收全部组播）。"
+echo "      若是 1（自动检测）而上游不发 Query，从 OLT 进来的组播会被 snooping 丢弃，"
+echo "      这正是「加组成功但一个包都收不到」的常见原因；v52 起 hotplug 固定写 2。"
+echo
+echo "  --- (d) 防火墙 input 是否真的生效 ---"
+if command -v nft >/dev/null 2>&1; then
+  nft list table inet multicast_allow 2>/dev/null | sed 's/^/      /' || echo "      ❌ 表不存在（99-zz-igmp-snooping 的 nft -c 校验没过 / include 没注册）"
+else
+  echo "      无 nft 命令"
+fi
+echo "    uci show firewall.mcast_allow_udp_fwd:"
+uci show firewall.mcast_allow_udp_fwd 2>/dev/null | sed 's/^/      /' || echo "      (无)"
+echo
+echo "  --- (e) 硬件卸载 / PPE（对比项，别直接持久化关掉）---"
+echo "    flow_offloading=$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || echo '(未设)') / hw=$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo '(未设)')"
+echo "    临时对比（会持久 commit，测完改回 1）："
+echo "      uci set firewall.@defaults[0].flow_offloading=0; uci set firewall.@defaults[0].flow_offloading_hw=0"
+echo "      uci commit firewall; /etc/init.d/firewall restart; /etc/init.d/rtp2httpd restart"
+echo "    → 关了就能出流 = PPE/flowtable 把组播绕过 CPU；回来告诉我，再做定向豁免，"
+echo "      不要为了组播把整机硬件卸载永久关掉（会拖慢上网）。"
+echo
+echo "  --- (f) M3U 频道地址是不是组播 ---"
+M3U="$(uci -q get rtp2httpd.@rtp2httpd[0].external_m3u 2>/dev/null || echo '(无)')"
+echo "    external_m3u = $M3U"
+case "$M3U" in
+  file://*) L="${M3U#file://}"; [ -r "$L" ] && grep -E 'udp://|rtp://|239\.|224\.' "$L" 2>/dev/null | head -6 | sed 's/^/      /' || echo "      文件不可读或没匹配到组播频道" ;;
+  http://*|https://*) wget -qO- "$M3U" 2>/dev/null | grep -E 'udp://|rtp://|239\.|224\.' | head -6 | sed 's/^/      /' || echo "      本机也取不到（.254 是内网地址，正常应从路由器取）" ;;
+  *) echo "      未配置外部 M3U（可用 /udp/239.x.x.x:port 直接测一条）" ;;
+esac
+echo "    → 拿一条组播地址直接测：http://<LAN_IP>:4022/udp/239.x.x.x:port"
+echo "      仍是 1 秒超时，就按 (b)(c)(d)(e) 顺序定位；OLT 侧没透传 2208/3801"
+echo "      属外部条件，仓库改不了，需确认光猫/OLT 的 VLAN 与组播 VLAN 配置。"
+echo
+
+echo "==================== 8) EPG 链（与第 7 节组播是两条独立链）===================="
+echo "  定性：EPG 抓取失败与组播无数据、端口、防火墙、仓库文件全都无关。"
+echo "    rtp2httpd 3.17.2 的 src/m3u.c:1172-1180 解析 #EXTM3U 头里的"
+echo "    x-tvg-url= / url-tvg= 属性 → epg_set_url() → epg_fetch_async()；"
+echo "    **程序没有 epg-url 命令行/配置选项**（init.d 与 configuration.c 均无），"
+echo "    所以 EPG 地址 100% 来自 M3U 播放列表头部，改 UCI 关不掉这个功能。"
+echo "    src/http_fetch.c:159 用 curl -L -f -s -S -k ...，-f(--fail) 遇到"
+echo "    HTTP>=400 返回 22 → 'Async HTTP fetch failed (exit code 22)'。"
+echo "    src/epg.c:13-17 退避 {2,4,8,16,32,64,128,256}s，最多 8 次，之后"
+echo "    'max retries (8) exceeded, will wait for next update interval'；"
+echo "    worker.c:602 按 external_m3u_update_interval（默认 7200=2h）再来一轮。"
+echo "    ⇒ 一个无效的示例 EPG 地址，每天会稳定制造几十条 ERROR，纯粹刷屏。"
+echo
+echo "  --- (a) M3U 来源 ---"
+M3U="$(uci -q get rtp2httpd.@rtp2httpd[0].external_m3u 2>/dev/null || echo '(无)')"
+echo "    external_m3u = $M3U"
+echo "    external_m3u_update_interval = $(uci -q get rtp2httpd.@rtp2httpd[0].external_m3u_update_interval 2>/dev/null || echo '(未设→7200 秒=2h)')"
+echo
+echo "  --- (b) M3U 头里的 EPG 地址（只读取一次，超时 3 秒）---"
+TVG=''
+case "$M3U" in
+  file://*) L="${M3U#file://}"; [ -r "$L" ] && TVG="$(head -5 "$L" 2>/dev/null | grep -ioE '(x-tvg-url|url-tvg)=[^ >]*' | head -1)" ;;
+  http://*|https://*) TVG="$(wget -q -T 3 -O - "$M3U" 2>/dev/null | head -5 | grep -ioE '(x-tvg-url|url-tvg)=[^ >]*' | head -1)" ;;
+  *) echo "    (未配置外部 M3U → 不会有 EPG 抓取；若仍刷 EPG ERROR，看 inline [services] 段)" ;;
+esac
+if [ -n "$TVG" ]; then
+  echo "    头属性: $TVG"
+  case "$TVG" in
+    *example.com*|*example.org*|*example.net*|*'x-tvg-url=""'*)
+      echo "    ❌ 命中 IANA 保留示例域名/空占位（example.com 永远返回 404）。"
+      echo "       这就是 exit code 22 的原因；user_doc 解析服务请求失败也是同一原因。"
+      echo "       该地址不是仓库写死，是 M3U 模板/数据源里带的占位属性。" ;;
+    *) echo "    ℹ 非示例域名；若仍 exit 22，用 wget 从路由器本机测该地址可达性" ;;
+  esac
+else
+  echo "    (没取到头属性：本机取不到 M3U，或头里本来就没有 x-tvg-url)"
+  echo "    本机自测：wget -q -T 3 -O - '$M3U' | head -5"
+fi
+echo
+echo "  --- (c) 一次性修法（数据源，不用重编、不用打补丁改上游 C 源码）---"
+echo "    ① 把 M3U 里的无效 x-tvg-url 属性删掉，或换成真实可达的 EPG 地址；"
+echo "    ② 顺带把 M3U 存成本地文件，external_m3u 改 file://，避免"
+echo "       'http://172.100.10.254/tjcnc.m3u' 这种内网地址在刷机后失效。"
+echo "    可直接执行（占位地址才剥，其他 EPG 原样保留）："
+cat <<'EOS'
+      DST=/www/tjcnc.m3u
+      wget -q -T 5 -O "$DST" http://172.100.10.254/tjcnc.m3u
+      sed -i 's/[[:space:]]*x-tvg-url="[^"]*example\.com[^"]*"//I; s/[[:space:]]*url-tvg="[^"]*example\.com[^"]*"//I' "$DST"
+      uci set rtp2httpd.@rtp2httpd[0].external_m3u="file://$DST"
+      uci commit rtp2httpd; /etc/init.d/rtp2httpd restart
+      logread -e 'EPG fetch' | tail -5       # 应不再新增
+EOS
+echo "    ⚠ 不要为了消 EPG ERROR 去改 verbosity、关整机 flow_offloading、"
+echo "      或另写日志清理脚本；也不要给上游 C 源码打补丁忽略 EPG URL ——"
+echo "      根因在数据源，且上游版本每次编译都自动同步最新，补丁会漂移失效。"
+echo
+
 echo "==================== 核查结束（全程只读，未改任何配置）===================="
 exit 0

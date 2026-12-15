@@ -1,0 +1,157 @@
+PonWrt_AN7581_Linux6.18_HG5585F-CT_XG-040G-MD_v53_全量 · 交付清单（v53；清空仓库后重传或 cp -a 覆盖用）
+==============================================================================
+【版本与设备标识】
+  内核版本    : Linux 6.18（CONFIG_LINUX_6_18=y；上游 pbs05/ponwrt KERNEL_PATCHVER:=6.18）
+  SoC         : Airoha AN7581（PON）
+  设备名称    : fiberhome_hg5585f-ct（烽火 HG5585F-CT）
+                nokia_xg-040g-md-ubi（Nokia XG-040G-MD UBI）
+  版本号      : v53（2026-12-15）
+  包类型      : 全量包=完整仓库快照；增量包=相对线上 v50 的累积差异（v51+v52+v53）
+  文件数      : 105 个（含本清单）
+  未压缩合计  : 1245660 bytes（1216.5 KB / 1.19 MB，不含本清单）
+  压缩包大小  : 全量 483 KB / 增量 101 KB
+══════════════════════════════════════════════════════════════════════════════
+  v53：EPG 抓取失败与组播无数据分开判读，修法在 M3U 数据源
+══════════════════════════════════════════════════════════════════════════════
+【定性（两条独立链，互不因果）】
+  · Multicast: No data received for 1 seconds → v52 第 7 节六层判读
+  · EPG fetch failed (exit code 22): https://example.com/epg.xml.gz → 本轮
+    来源：rtp2httpd 3.17.2 src/m3u.c:1172-1180 解析 M3U 头 x-tvg-url=/url-tvg=
+    → epg_set_url()。程序无 epg-url 配置键（init.d / configuration.c 均无）。
+    src/http_fetch.c:159 curl -f 遇 404 返回 22；src/epg.c 退避 2/4/8/.../256s
+    最多 8 次；worker.c:602 按 external_m3u_update_interval（默认 7200=2h）再一轮。
+    example.com 是 IANA 保留示例域 → user_doc 解析服务失败也是同一原因。
+    仓库 files/ 与 custom/ 内 0 处写死该地址，不是仓库 bug。
+
+【本轮改动（不改固件逻辑、不新增文件/日志/进程/章节）】
+  · tools/IPTV_只读核查.sh 扩展第 8 节：M3U 来源与更新间隔、头属性一次读取、
+    占位域名判定、curl -f 22 / 退避 / 2h 周期解释、可直接执行的数据源净化命令
+    （脚本本身只读，不自动改）
+  · 护栏与审计各加 2 条内容级机检（第 8 节在位；编译进固件的文件无占位 EPG）
+  · 配置优化清单.md 加「EPG 抓取失败类日志」治理口径；配置清单.md 加 v53 说明
+  · 摘要表 / 沿革表各加一行
+
+【现机立刻可用，不用重编】
+  sh tools/IPTV_只读核查.sh      # 第 7 节组播 / 第 8 节 EPG，分开看
+  第 8 节 (c) 打印可直接执行的命令：删 M3U 头无效 x-tvg-url + 落本地 file://
+  logread -e 'EPG fetch' | tail -5   # 应不再新增
+  禁止用改 verbosity / 关整机 flow_offloading / 写日志清理脚本 / 给上游 C 源码
+  打补丁忽略 EPG URL 来"消日志"（上游每次编译自动同步最新，补丁会漂移失效）
+
+【v51/v52 内容（线上未上传，本增量已一并带上）】
+  · v51：两份清单登记「终端已修好 / 每次编译只留 5 条」已验证不可动基准与恢复口径
+  · v52：组播续订旋钮 mcast_rejoin_interval=60 + br-iptv 上游端口 mrouter=2
+          + 只读核查第 7 节六层判读
+
+【误删恢复顺序】
+  ① sh scripts/full-audit.sh 看全部 [WARN]
+  ② 从全量包整体补回（不要用增量包挑文件）
+  ③ sh scripts/tidy-repo.sh --apply
+  ④ 再跑 full-audit.sh / check-config-hygiene.sh 归零
+
+  格式: 字节数 / KB | 相对路径
+------------------------------------------------------------------------------
+      594 B /     0.6 KB | .gitattributes
+   187129 B /   182.7 KB | .github/workflows/build-ponwrt.yml
+    12950 B /    12.6 KB | .github/workflows/cache-clean.yml
+     6996 B /     6.8 KB | .github/workflows/cache-keepalive.yml
+    18011 B /    17.6 KB | .github/workflows/test-private-repo.yml
+    27038 B /    26.4 KB | .github/workflows/warm-cache.yml
+      146 B /     0.1 KB | .gitignore
+    21165 B /    20.7 KB | README.md
+     1920 B /     1.9 KB | RELEASES.md
+    30880 B /    30.2 KB | configs/an7581.config
+    25863 B /    25.3 KB | configs/an7583.config
+    36620 B /    35.8 KB | configs/fiberhome_an4475-g2-wifi7.config
+    28388 B /    27.7 KB | configs/fiberhome_an4475-g2.config
+    43995 B /    43.0 KB | configs/fiberhome_hg5585f-ct.config
+    26795 B /    26.2 KB | configs/fiberhome_hg5585f-cu.config
+    30372 B /    29.7 KB | configs/h3c_hm2004-du.config
+    44369 B /    43.3 KB | configs/nokia_xg-040g-md-ubi.config
+    26681 B /    26.1 KB | configs/znxt_zn515xg-d.config
+     3515 B /     3.4 KB | custom/README.md
+      813 B /     0.8 KB | custom/gecoosac/gecoosac.lua
+     2485 B /     2.4 KB | custom/maofan/snapshot-speed.uc
+      270 B /     0.3 KB | custom/ttyd/100-run-libuv-loop-directly-for-lws-5.1.patch
+    99379 B /    97.0 KB | diy-part1.sh
+    10273 B /    10.0 KB | diy-part2.sh
+     1298 B /     1.3 KB | files/etc/config/ddns
+      224 B /     0.2 KB | files/etc/config/filetransfer
+       74 B /     0.1 KB | files/etc/config/homebox
+      135 B /     0.1 KB | files/etc/config/miaplus
+     5198 B /     5.1 KB | files/etc/config/rtp2httpd
+     3690 B /     3.6 KB | files/etc/config/ttyd
+    17472 B /    17.1 KB | files/etc/hotplug.d/net/98-factory-defaults
+     5692 B /     5.6 KB | files/etc/hotplug.d/net/99-bridge-multicast
+     3248 B /     3.2 KB | files/etc/init.d/homebox
+     1778 B /     1.7 KB | files/etc/init.d/miaplus
+      577 B /     0.6 KB | files/etc/init.d/zz-iptv-vlan
+     1150 B /     1.1 KB | files/etc/init.d/zz-ipv6-off
+      668 B /     0.7 KB | files/etc/miaplus.include
+     2279 B /     2.2 KB | files/etc/multicast-allow.nft
+     1667 B /     1.6 KB | files/etc/rogue-dhcp.nft
+     1269 B /     1.2 KB | files/etc/uci-defaults/94-mtwifi-backend-perm
+     2882 B /     2.8 KB | files/etc/uci-defaults/96-wifi-5g-cn
+      318 B /     0.3 KB | files/etc/uci-defaults/98-tempinfo-perm
+     9655 B /     9.4 KB | files/etc/uci-defaults/99-z-custom-defaults
+     4114 B /     4.0 KB | files/etc/uci-defaults/99-zz-ddns-only-oray
+     3543 B /     3.5 KB | files/etc/uci-defaults/99-zz-dhcp-snooping
+     2803 B /     2.7 KB | files/etc/uci-defaults/99-zz-dns-cleanup
+      758 B /     0.7 KB | files/etc/uci-defaults/99-zz-filetransfer
+     2004 B /     2.0 KB | files/etc/uci-defaults/99-zz-gecoosac
+     2690 B /     2.6 KB | files/etc/uci-defaults/99-zz-homebox
+     8584 B /     8.4 KB | files/etc/uci-defaults/99-zz-igmp-snooping
+     6827 B /     6.7 KB | files/etc/uci-defaults/99-zz-iptv-vlan
+     1983 B /     1.9 KB | files/etc/uci-defaults/99-zz-luci-lang
+     9048 B /     8.8 KB | files/etc/uci-defaults/99-zz-maofan
+     4325 B /     4.2 KB | files/etc/uci-defaults/99-zz-miaplus
+     5597 B /     5.5 KB | files/etc/uci-defaults/99-zz-passwall-dns
+     3117 B /     3.0 KB | files/etc/uci-defaults/99-zz-theme-fallback
+      669 B /     0.7 KB | files/etc/uci-defaults/99-zz-wifisync
+     1304 B /     1.3 KB | files/etc/uci-defaults/99-zzz-ipv6-off
+    14358 B /    14.0 KB | files/etc/uci-defaults/99-zzz-services-boot
+     1528 B /     1.5 KB | files/sbin/cpuusage
+     3676 B /     3.6 KB | files/sbin/tempinfo
+     5675 B /     5.5 KB | files/usr/lib/lua/luci/controller/admin/filetransfer.lua
+     5642 B /     5.5 KB | files/usr/lib/lua/luci/controller/admin/wifisync.lua
+     1347 B /     1.3 KB | files/usr/lib/lua/luci/controller/miaplus.lua
+     4107 B /     4.0 KB | files/usr/lib/lua/luci/view/filetransfer/index.htm
+     6217 B /     6.1 KB | files/usr/lib/lua/luci/view/wifisync/index.htm
+     6969 B /     6.8 KB | files/usr/sbin/iptv-vlan-apply
+     8488 B /     8.3 KB | files/usr/sbin/ipv6-off-apply
+     6373 B /     6.2 KB | files/usr/sbin/miaplus-apply
+     1725 B /     1.7 KB | scripts/cache-roll.jq
+    15311 B /    15.0 KB | scripts/check-config-hygiene.sh
+     2468 B /     2.4 KB | scripts/check-dts-refs.py
+    13287 B /    13.0 KB | scripts/check-upstream.sh
+     6059 B /     5.9 KB | scripts/defconfig.sh
+     8242 B /     8.0 KB | scripts/diy-part2-crypto.sh
+    21144 B /    20.6 KB | scripts/full-audit.sh
+    17873 B /    17.5 KB | scripts/gen-release-notes.py
+     1677 B /     1.6 KB | scripts/git_askpass.sh
+     2682 B /     2.6 KB | scripts/patch-cargo-offline.sh
+     2451 B /     2.4 KB | scripts/patch-luci-cpuusage.sh
+     6797 B /     6.6 KB | scripts/prepare-build-host.sh
+    15350 B /    15.0 KB | scripts/prepare-rust.sh
+    23930 B /    23.4 KB | scripts/pwrt-cache.sh
+      810 B /     0.8 KB | scripts/rust-prebuilt.mk
+     6943 B /     6.8 KB | scripts/tidy-repo.sh
+     2045 B /     2.0 KB | tools/DNS_现机清理.sh
+     2447 B /     2.4 KB | tools/FCC_现机修复.sh
+     3390 B /     3.3 KB | tools/Homebox_现机救急.sh
+    17896 B /    17.5 KB | tools/IPTV_只读核查.sh
+    13728 B /    13.4 KB | tools/IPTV_现机配置.sh
+     9999 B /     9.8 KB | tools/IPv6_现机关闭.sh
+     4264 B /     4.2 KB | tools/MaoFan_现机启用.sh
+     4001 B /     3.9 KB | tools/STP_现机关闭.sh
+     2634 B /     2.6 KB | tools/主题_现机切换.sh
+     9069 B /     8.9 KB | tools/出厂默认_现机修复.sh
+    16120 B /    15.7 KB | tools/服务_现机一键.sh
+    11885 B /    11.6 KB | tools/服务状态_现机一键.sh
+     6943 B /     6.8 KB | tools/组播_现机一键.sh
+    11027 B /    10.8 KB | tools/终端_现机修复.sh
+     5839 B /     5.7 KB | tools/长期稳态_现机自查.sh
+     1277 B /     1.2 KB | tools/集客AC_现机启用.sh
+    62929 B /    61.5 KB | 固件修复与配置总览.md
+    21338 B /    20.8 KB | 配置优化清单.md
+    24413 B /    23.8 KB | 配置清单.md
