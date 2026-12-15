@@ -174,6 +174,24 @@ else
   ok 'EPG 基准：编译进固件的文件里没有写死占位 EPG 地址'
 fi
 
+# ★ v54 现机兜底固化基准（内容级机检，防「刷完还得贴一堆命令」）
+H98=files/etc/hotplug.d/net/98-factory-defaults
+[ -f "$H98" ] && grep -qF 'db_fix "$DB.DirectInterface"' "$H98" \
+  && grep -qF 'firewall.wan_ssh' "$H98" \
+  && ok '内网 22 基准：hotplug 复核 DirectInterface=lan 且清除 wan_ssh（改错/删了自愈）' \
+  || warn '内网 22 基准：hotplug 缺 dropbear 只内网复核段（误改后会退回外网/失联）'
+[ -f "$H98" ] && grep -qF '/sys/class/net/br-iptv/brif/*' "$H98" \
+  && ok '组播基准：hotplug 98 顺序无关复核 br-iptv 上游端口 mrouter=2' \
+  || warn '组播基准：hotplug 98 缺端口级 mrouter 复核（99 脚本被改坏时无兜底）'
+if grep -rqF 'wan_ssh' files/etc/config/ files/etc/uci-defaults/ 2>/dev/null; then
+  warn '内网 22 基准：出厂配置里写死了外网 SSH 放行（违背只内网口径）'
+else
+  ok '内网 22 基准：出厂配置无外网 SSH 放行规则'
+fi
+grep -qF '每轮交付《修复清单》' 配置优化清单.md 2>/dev/null \
+  && ok '交付基准：每轮给用户一份《修复清单》已写入配置优化清单' \
+  || warn '交付基准：缺「每轮交付《修复清单》」规则（用户要按清单修复）'
+
 # ---- 6) 高频路径日志门控（清单第 3 节）---------------------------------
 # 只查「会被反复触发」的路径：hotplug 目录扫描 + hotplug/cron 调用的库。
 # uci-defaults 只跑一次、init.d 只在 start/stop 写，不属高频，不误报。

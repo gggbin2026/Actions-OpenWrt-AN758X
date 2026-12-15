@@ -298,6 +298,23 @@ CR=$(grep -cF "* * * * * /usr/sbin/miaplus-apply" files/etc/uci-defaults/99-zz-m
   || warn "cron 出现 $CR 处 miaplus-apply 行（可能重复追加）"
 ok 'tmpfs 写入点：/tmp/miaplus.nft · /tmp/maofan-nat.lock · factory-defaults.stamp 等均有清理/陈旧判定'
 
+# ★ v54 现机兜底固化（内容级机检）
+H98=files/etc/hotplug.d/net/98-factory-defaults
+if [ -f "$H98" ] && grep -qF 'db_fix "$DB.DirectInterface"' "$H98" \
+   && grep -qF 'firewall.wan_ssh' "$H98"; then
+  ok '现机兜底已固化：dropbear 只内网 22 复核段（改错/删了自愈）'
+else
+  warn '现机兜底缺失：hotplug 98 没有 dropbear 只内网复核段'
+fi
+if [ -f "$H98" ] && grep -qF '/sys/class/net/br-iptv/brif/*' "$H98"; then
+  ok '现机兜底已固化：br-iptv 上游端口 mrouter=2 顺序无关复核'
+else
+  warn '现机兜底缺失：hotplug 98 没有 br-iptv 端口级 mrouter 复核'
+fi
+grep -qF '每轮交付《修复清单》' 配置优化清单.md 2>/dev/null \
+  && ok '交付规范：每轮给用户一份《修复清单》（独立交付，不进仓库）' \
+  || warn '交付规范：缺「每轮交付《修复清单》」规则'
+
 # ───────────────────── 5) 稳态层（八条硬验收） ─────────────────────
 echo
 echo '── 5) 稳态层：八条硬验收逐条机检 ──'

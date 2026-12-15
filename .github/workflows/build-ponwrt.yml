@@ -1498,6 +1498,11 @@ jobs:
               if grep -qE '^[[:space:]]+uses:[[:space:]]+Mattraks/delete-workflow-runs' .github/workflows/build-ponwrt.yml 2>/dev/null; then
                 V40_WARN="$V40_WARN workflow:旧条件式run清理残段仍在"
               fi
+              # ★ v54：现机兜底固化（查 hotplug 文件，不查本 workflow，避免自指假 warning）
+              grep -qF 'db_fix "$DB.DirectInterface"' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
+                || V40_WARN="$V40_WARN v54:缺dropbear只内网复核"
+              grep -qF '/sys/class/net/br-iptv/brif/*' files/etc/hotplug.d/net/98-factory-defaults 2>/dev/null \
+                || V40_WARN="$V40_WARN v54:缺br-iptv端口mrouter复核"
               if [ -n "$V40_WARN" ]; then
                 echo "::warning::v40 核查有缺项:$V40_WARN（仅提示，不阻断编译）"
               else

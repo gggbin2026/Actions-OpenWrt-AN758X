@@ -325,6 +325,77 @@ if [ -f /etc/config/ttyd ] && [ -x /etc/init.d/ttyd ]; then
   fi
 fi
 
+# ---------------------------------------------------------------
+# ★ v54：br-iptv 上游端口 mrouter=2 复核（现机实测 mrouter=1 的编译期固化）
+#   99-bridge-multicast 字典序排在本脚本之后，正常每次 net 事件都会套用；
+#   这里再加一层**顺序无关**的兜底：万一 99 脚本被误删/改坏、或桥端口
+#   在两次 hotplug 之间被重建，也能把两个 802.1Q 上游口拉回 2。
+#   只作用于 br-iptv 的上游端口，br-lan 各口仍自动检测(1)，不泛洪 IPTV。
+#   · 1=自动检测：纯二层桥上游不发 IGMP Query 时不被识别成 mrouter 口，
+#     snooping 直接丢掉进来的组播 → rtp2httpd 每秒 "No data received"
+#   · 2=永远接收全部组播：上游口固定，CPU/转流服务才拿得到流
+# ---------------------------------------------------------------
+for _p in /sys/class/net/br-iptv/brif/*; do
+  [ -d "$_p" ] || continue
+  case "$(basename "$_p")" in
+    *.*|pon0*|eth*.*) : ;;
+    *) continue ;;
+  esac
+  [ -w "$_p/multicast_router" ] || continue
+  [ "$(cat "$_p/multicast_router" 2>/dev/null)" = "2" ] && continue
+  echo 2 > "$_p/multicast_router" 2>/dev/null || :
+  f_log "br-iptv 上游端口 $(basename "$_p") mrouter 1→2（组播能进桥）"
+done
+
+# ---------------------------------------------------------------
+# ★ v54：dropbear 只内网访问 22「持续复核」
+#   官方 wiki：DirectInterface 让 dropbear 带 -l <dev> 运行，三层虽 bind
+#   0.0.0.0:22，但只接受从该二层设备进来的流量；zone wan input=REJECT
+#   是第二道门。用户明确「就内网访问 22」，两道门都属已验证不可动基准。
+#   现机曾为排障删掉 DirectInterface 并加过 firewall.wan_ssh；这里把
+#   「改错了/删了」一并自愈回来，以后不必再贴一堆命令。
+#   段名兼容匿名段 @dropbear[0] 与命名段 main（LuCI 会改写段名）。
+#   幂等：值不同才写、写了才 restart；正常固件零写入、零重启、零日志。
+# ---------------------------------------------------------------
+if [ -f /etc/config/dropbear ] && [ -x /etc/init.d/dropbear ]; then
+  DB="$(uci -q show dropbear 2>/dev/null | sed -n 's/^\(dropbear\.[^.=]*\)=.*/\1/p' | head -1)"
+  if [ -n "$DB" ]; then
+    DB_CHG=0
+    db_fix() {
+      _cur="$(uci -q get "$1" 2>/dev/null || true)"
+      [ "$_cur" != "$2" ] || return 0
+      uci -q set "$1=$2" 2>/dev/null || return 0
+      DB_CHG=1
+    }
+    db_fix "$DB.DirectInterface" 'lan'
+    db_fix "$DB._direct"        '1'
+    db_fix "$DB.enable"         '1'
+    # 旧版「绑地址」选项：DirectInterface 优先，留着只会让 LuCI 显示混乱
+    uci -q get "$DB.Interface" >/dev/null 2>&1 && {
+      uci -q delete "$DB.Interface" 2>/dev/null || :; DB_CHG=1; }
+    # 端口只在缺失时补 22，用户自定义端口不覆盖
+    [ -n "$(uci -q get "$DB.Port" 2>/dev/null)" ] || {
+      uci -q set "$DB.Port=22" 2>/dev/null || :; DB_CHG=1; }
+    if [ "$DB_CHG" = 1 ]; then
+      uci -q commit dropbear 2>/dev/null || :
+      /etc/init.d/dropbear enable  >/dev/null 2>&1 || :
+      /etc/init.d/dropbear restart >/dev/null 2>&1 || :
+      f_log "dropbear 已恢复只内网口径（DirectInterface=lan → -l br-lan）"
+    fi
+  fi
+  # 曾为外网排障加过的放行规则：删掉回到「只内网」，仅在真存在时动作
+  if [ -n "$(uci -q get firewall.wan_ssh 2>/dev/null)" ]; then
+    uci -q delete firewall.wan_ssh 2>/dev/null || :
+    uci -q commit firewall 2>/dev/null || :
+    if command -v fw4 >/dev/null 2>&1; then
+      fw4 reload >/dev/null 2>&1 || :
+    else
+      /etc/init.d/firewall restart >/dev/null 2>&1 || :
+    fi
+    f_log "已清除 firewall.wan_ssh（回到仅内网访问 22）"
+  fi
+fi
+
 # 桥级 sysfs：桥自身 multicast_router=2（CPU 才收得到组播）
 for b in /sys/class/net/*/bridge; do
   [ -d "$b" ] || continue
