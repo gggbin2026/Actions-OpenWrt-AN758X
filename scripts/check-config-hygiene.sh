@@ -291,4 +291,10 @@ else
   echo '        编译必需文件缺失 → 从全量包补回，不要用增量包'
 fi
 echo '  （护栏只读、永远 exit 0，不阻断编译）'
+
+P1=$(grep -c '^CONFIG_PACKAGE_luci-app-passwall=y' configs/*.config 2>/dev/null | awk -F: '{t+=$2} END{print t}')
+P2=$(grep -c '^CONFIG_PACKAGE_luci-app-passwall2=y' configs/*.config 2>/dev/null | awk -F: '{t+=$2} END{print t}')
+[ "${P2:-0}" -ge 2 ] && ok "v55：passwall2 已在 ${P2} 份机型 config 固化（passwall1 计数=${P1:-0}）" \
+  || warn "v55：passwall2 固化份数=${P2:-0}（应为 2）"
+
 exit 0

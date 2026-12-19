@@ -76,7 +76,7 @@ AIROHA_PKGS=""
 ADD_FLUENT=false       # ★ 去重：第三个主题（v40 用 MaoFan + Bootstrap 回退已够），config 无 =y，白 clone
 ADD_FLUENT_LITE=false  # luci-theme-fluent-lite：轻量版（与 fluent 互斥，二选一）
 ADD_FLUENT_DASH=false  # luci-mod-fluentdashboard：可选状态概览卡片
-ADD_PASSWALL=true      # luci-app-passwall（只用 feeds 的依赖包）
+ADD_PASSWALL=true      # luci-app-passwall2（v55：1→2；只用 feeds 的依赖包）
 ADD_OPENCLASH=false    # ★ 去重：与 PassWall 同为代理客户端，config 无 =y（白 clone + Ruby 极慢）
 ADD_MOSDNS=false       # ★ 去重：DNS 已由 PassWall/chinadns-ng 独占，config 无 =y
 ADD_LUCKY=false        # ★ 已移除（2026-11-23「DDNS 只要花生壳」）：Lucky 是另一个 DDNS 客户端

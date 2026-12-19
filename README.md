@@ -181,7 +181,7 @@ publish。`profile=all` **已停用**，选了会直接在配置校验处 `::err
 
 - PON / 光猫：`luci-app-onu`、`luci-app-pon-status`、`luci-app-rtp2httpd`（`luci-app-igmpproxy` 已于 v33 移除）
 - 硬件 / 状态：`luci-app-airoha-npu`、`luci-app-natmode`、PPE 硬件流卸载
-- 网络 / 代理：`luci-app-passwall`、`luci-app-ddns`（只留花生壳）、`luci-app-fastnet`、`luci-app-nft-qos`
+- 网络 / 代理：`luci-app-passwall2`、`luci-app-ddns`（只留花生壳）、`luci-app-fastnet`、`luci-app-nft-qos`
 - 系统 / 工具：`luci-app-ttyd`、`taskplan`、`watchdog`、`accesscontrol-plus`、`homebox`、
   `usb-printer`、`package-manager`、`系统 → 文件传输`（自托管，可传到 `/www`）、
   **`luci-app-vantage` 统计界面**

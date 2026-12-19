@@ -259,11 +259,15 @@ if [ ! -f diy-part1.sh ]; then
   echo '  [SKIP] diy-part1.sh 缺失，插件对应检查跳过（根因见编译层）'
 else
   for k in luci-theme-maofan luci-app-maofan maofan-data maofan-stun fastnet homebox \
-           rtp2httpd luci-app-passwall luci-app-accesscontrol-plus luci-app-watchdog \
+           rtp2httpd luci-app-passwall2 luci-app-accesscontrol-plus luci-app-watchdog \
            luci-app-onu luci-app-airoha-npu; do
     grep -qF "$k" diy-part1.sh 2>/dev/null || { warn "diy-part1.sh 未处理插件 $k"; PM=$((PM+1)); }
   done
   [ "$PM" = 0 ] && ok '12 个关键插件在 diy-part1.sh 都有源码 clone / 处理段'
+  grep -q '^CONFIG_PACKAGE_luci-app-passwall2=y' configs/fiberhome_hg5585f-ct.config configs/nokia_xg-040g-md-ubi.config \
+    && ok 'v55：两份机型 config 均为 passwall2' || warn '两份机型 config 未固化 passwall2'
+  grep -q 'passwall2' files/etc/uci-defaults/99-zz-passwall-dns \
+    && ok 'v55：DNS 脚本支持 passwall2 自适应' || warn 'DNS 脚本未适配 passwall2'
 fi
 
 # ───────────────────── 4) 运行层 ─────────────────────
